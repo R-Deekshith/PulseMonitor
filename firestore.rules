@@ -1,0 +1,420 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Primitives ---
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSlug(slug) {
+      return slug is string && slug.size() >= 2 && slug.size() <= 64 && slug.matches('^[a-z0-9-]+$');
+    }
+
+    function isValidEmail(email) {
+      return email is string && email.size() >= 3 && email.size() <= 254 && email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$');
+    }
+
+    function isValidHttpUrl(url) {
+      return url is string && url.size() >= 8 && url.size() <= 500 && url.matches('^https?://.+');
+    }
+
+    function isValidNonEmptyString(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    // --- Entity Validation Blueprints ---
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'plan', 'monitorLimit', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'plan', 'monitorLimit', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && isValidEmail(data.email)
+        && isValidNonEmptyString(data.displayName, 100)
+        && data.plan == 'free'
+        && data.monitorLimit is int && data.monitorLimit >= 1 && data.monitorLimit <= 25
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMonitor(data) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'url', 'type', 'method', 'expectedStatusCodes',
+          'customHeaders', 'intervalSeconds', 'failureThreshold', 'recoveryThreshold',
+          'status', 'consecutiveFailures', 'consecutiveSuccesses',
+          'totalChecks', 'successfulChecks', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'url', 'type', 'method', 'expectedStatusCodes',
+          'customHeaders', 'intervalSeconds', 'failureThreshold', 'recoveryThreshold',
+          'status', 'consecutiveFailures', 'consecutiveSuccesses',
+          'lastCheckAt', 'lastStatusCode', 'lastResponseTimeMs', 'lastError',
+          'uptime24h', 'avgLatency24h', 'totalChecks', 'successfulChecks',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidNonEmptyString(data.name, 120)
+        && isValidHttpUrl(data.url)
+        && data.type in ['website', 'api']
+        && data.method in ['GET', 'HEAD', 'POST']
+        && data.expectedStatusCodes is list
+        && data.expectedStatusCodes.size() >= 1
+        && data.expectedStatusCodes.size() <= 10
+        && data.expectedStatusCodes[0] is int
+        && data.customHeaders is map
+        && data.customHeaders.size() <= 10
+        && data.intervalSeconds is int && data.intervalSeconds >= 300 && data.intervalSeconds <= 86400
+        && data.failureThreshold is int && data.failureThreshold >= 1 && data.failureThreshold <= 10
+        && data.recoveryThreshold is int && data.recoveryThreshold >= 1 && data.recoveryThreshold <= 10
+        && data.status in ['operational', 'degraded', 'down', 'paused', 'pending']
+        && data.consecutiveFailures is int && data.consecutiveFailures >= 0
+        && data.consecutiveSuccesses is int && data.consecutiveSuccesses >= 0
+        && data.totalChecks is int && data.totalChecks >= 0
+        && data.successfulChecks is int && data.successfulChecks >= 0
+        && (!('lastCheckAt' in data) || data.lastCheckAt == null || data.lastCheckAt is timestamp)
+        && (!('lastStatusCode' in data) || data.lastStatusCode == null || data.lastStatusCode is int)
+        && (!('lastResponseTimeMs' in data) || data.lastResponseTimeMs == null || data.lastResponseTimeMs is int)
+        && (!('lastError' in data) || data.lastError == null || (data.lastError is string && data.lastError.size() <= 300))
+        && (!('uptime24h' in data) || data.uptime24h == null || (data.uptime24h is number && data.uptime24h >= 0 && data.uptime24h <= 100))
+        && (!('avgLatency24h' in data) || data.avgLatency24h == null || (data.avgLatency24h is int && data.avgLatency24h >= 0))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMonitorCheck(data, monitorId) {
+      return data.keys().hasAll(['ownerId', 'monitorId', 'checkedAt', 'success', 'responseTimeMs', 'errorCategory'])
+        && data.keys().hasOnly(['ownerId', 'monitorId', 'checkedAt', 'success', 'statusCode', 'responseTimeMs', 'errorCategory', 'errorMessage'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.monitorId)
+        && data.monitorId == monitorId
+        && data.checkedAt is timestamp
+        && data.success is bool
+        && (!('statusCode' in data) || data.statusCode == null || data.statusCode is int)
+        && data.responseTimeMs is int && data.responseTimeMs >= 0 && data.responseTimeMs <= 120000
+        && isValidNonEmptyString(data.errorCategory, 64)
+        && (!('errorMessage' in data) || data.errorMessage == null || (data.errorMessage is string && data.errorMessage.size() <= 300));
+    }
+
+    function isValidIncident(data) {
+      return data.keys().hasAll(['ownerId', 'monitorId', 'monitorName', 'status', 'startedAt', 'reason', 'events', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'monitorId', 'monitorName', 'status', 'startedAt', 'resolvedAt', 'durationSeconds', 'reason', 'events', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.monitorId)
+        && isValidNonEmptyString(data.monitorName, 120)
+        && data.status in ['active', 'resolved']
+        && data.startedAt is timestamp
+        && (!('resolvedAt' in data) || data.resolvedAt == null || data.resolvedAt is timestamp)
+        && (!('durationSeconds' in data) || data.durationSeconds == null || (data.durationSeconds is int && data.durationSeconds >= 0))
+        && isValidNonEmptyString(data.reason, 300)
+        && data.events is list && data.events.size() >= 1 && data.events.size() <= 20
+        && data.events[0] is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAlertChannel(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'type', 'target', 'enabled', 'notifyDown', 'notifyRecovery', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'type', 'target', 'enabled', 'notifyDown', 'notifyRecovery', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidNonEmptyString(data.name, 100)
+        && data.type in ['email', 'webhook']
+        && ((data.type == 'email' && isValidEmail(data.target)) || (data.type == 'webhook' && isValidHttpUrl(data.target)))
+        && data.enabled is bool
+        && data.notifyDown is bool
+        && data.notifyRecovery is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotificationDelivery(data) {
+      return data.keys().hasAll(['ownerId', 'channelId', 'channelType', 'eventType', 'status', 'attempts', 'sentAt'])
+        && data.keys().hasOnly(['ownerId', 'incidentId', 'channelId', 'channelType', 'eventType', 'status', 'attempts', 'errorMessage', 'sentAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && (!('incidentId' in data) || data.incidentId == null || isValidId(data.incidentId))
+        && isValidId(data.channelId)
+        && data.channelType in ['email', 'webhook']
+        && data.eventType in ['down', 'recovery', 'test']
+        && data.status in ['sent', 'failed', 'skipped']
+        && data.attempts is int && data.attempts >= 0 && data.attempts <= 5
+        && (!('errorMessage' in data) || data.errorMessage == null || (data.errorMessage is string && data.errorMessage.size() <= 300))
+        && data.sentAt is timestamp;
+    }
+
+    function isValidStatusPage(data) {
+      return data.keys().hasAll(['ownerId', 'slug', 'title', 'description', 'monitorIds', 'isPublished', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'slug', 'title', 'description', 'monitorIds', 'isPublished', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidSlug(data.slug)
+        && isValidNonEmptyString(data.title, 120)
+        && data.description is string && data.description.size() <= 400
+        && data.monitorIds is list && data.monitorIds.size() <= 20
+        && (data.monitorIds.size() == 0 || isValidId(data.monitorIds[0]))
+        && data.isPublished is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicStatusPage(data, slug) {
+      return data.keys().hasAll(['slug', 'ownerId', 'title', 'description', 'isPublished', 'overallStatus', 'monitors', 'recentIncidents', 'updatedAt'])
+        && data.keys().hasOnly(['slug', 'ownerId', 'title', 'description', 'isPublished', 'overallStatus', 'monitors', 'recentIncidents', 'updatedAt'])
+        && isValidSlug(data.slug)
+        && data.slug == slug
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidNonEmptyString(data.title, 120)
+        && data.description is string && data.description.size() <= 400
+        && data.isPublished is bool
+        && data.overallStatus in ['operational', 'degraded', 'down', 'pending']
+        && data.monitors is list && data.monitors.size() <= 20
+        && (data.monitors.size() == 0 || data.monitors[0] is map)
+        && data.recentIncidents is list && data.recentIncidents.size() <= 10
+        && (data.recentIncidents.size() == 0 || data.recentIncidents[0] is map)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSubscriber(data, slug) {
+      return data.keys().hasAll(['slug', 'email', 'createdAt'])
+        && data.keys().hasOnly(['slug', 'email', 'createdAt'])
+        && isValidSlug(data.slug)
+        && data.slug == slug
+        && isValidEmail(data.email)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['ownerId', 'action', 'resourceType', 'summary', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'action', 'resourceType', 'resourceId', 'summary', 'createdAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidNonEmptyString(data.action, 80)
+        && isValidNonEmptyString(data.resourceType, 64)
+        && (!('resourceId' in data) || data.resourceId == null || isValidId(data.resourceId))
+        && isValidNonEmptyString(data.summary, 240)
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && userId == request.auth.uid;
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().plan == existing().plan
+        && incoming().monitorLimit == existing().monitorLimit
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /monitors/{monitorId} {
+      allow get: if isSignedIn() && isValidId(monitorId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isSignedIn()
+        && isValidId(monitorId)
+        && isValidMonitor(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+      allow update: if isSignedIn()
+        && isValidId(monitorId)
+        && existing().ownerId == request.auth.uid
+        && isValidMonitor(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'url', 'type', 'method', 'expectedStatusCodes', 'customHeaders',
+            'intervalSeconds', 'failureThreshold', 'recoveryThreshold', 'status', 'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'consecutiveFailures', 'consecutiveSuccesses',
+            'lastCheckAt', 'lastStatusCode', 'lastResponseTimeMs', 'lastError',
+            'uptime24h', 'avgLatency24h', 'totalChecks', 'successfulChecks', 'updatedAt'
+          ])
+        );
+      allow delete: if isSignedIn() && isValidId(monitorId) && existing().ownerId == request.auth.uid;
+
+      match /checks/{checkId} {
+        allow get: if isSignedIn()
+          && isValidId(monitorId)
+          && isValidId(checkId)
+          && get(/databases/$(database)/documents/monitors/$(monitorId)).data.ownerId == request.auth.uid;
+        allow list: if isSignedIn()
+          && existing().ownerId == request.auth.uid
+          && get(/databases/$(database)/documents/monitors/$(monitorId)).data.ownerId == request.auth.uid;
+        allow create: if isSignedIn()
+          && isValidId(monitorId)
+          && isValidId(checkId)
+          && isValidMonitorCheck(incoming(), monitorId)
+          && incoming().checkedAt == request.time
+          && get(/databases/$(database)/documents/monitors/$(monitorId)).data.ownerId == request.auth.uid;
+        allow update: if false;
+        allow delete: if isSignedIn()
+          && isValidId(monitorId)
+          && isValidId(checkId)
+          && get(/databases/$(database)/documents/monitors/$(monitorId)).data.ownerId == request.auth.uid;
+      }
+    }
+
+    match /incidents/{incidentId} {
+      allow get: if isSignedIn() && isValidId(incidentId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isSignedIn()
+        && isValidId(incidentId)
+        && isValidIncident(incoming())
+        && incoming().status == 'active'
+        && incoming().startedAt == request.time
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && get(/databases/$(database)/documents/monitors/$(incoming().monitorId)).data.ownerId == request.auth.uid;
+      allow update: if isSignedIn()
+        && isValidId(incidentId)
+        && existing().ownerId == request.auth.uid
+        && existing().status == 'active'
+        && isValidIncident(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().monitorId == existing().monitorId
+        && incoming().startedAt == existing().startedAt
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().status == 'active' && incoming().diff(existing()).affectedKeys().hasOnly(['events', 'reason', 'updatedAt'])) ||
+          (incoming().status == 'resolved' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolvedAt', 'durationSeconds', 'events', 'updatedAt']))
+        );
+      allow delete: if isSignedIn() && isValidId(incidentId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /alertChannels/{channelId} {
+      allow get: if isSignedIn() && isValidId(channelId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isSignedIn()
+        && isValidId(channelId)
+        && isValidAlertChannel(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(channelId)
+        && existing().ownerId == request.auth.uid
+        && isValidAlertChannel(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'type', 'target', 'enabled', 'notifyDown', 'notifyRecovery', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(channelId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /notificationDeliveries/{deliveryId} {
+      allow get: if isSignedIn() && isValidId(deliveryId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isSignedIn()
+        && isValidId(deliveryId)
+        && isValidNotificationDelivery(incoming())
+        && incoming().sentAt == request.time;
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(deliveryId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /statusPages/{pageId} {
+      allow get: if isSignedIn() && isValidId(pageId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isSignedIn()
+        && isValidId(pageId)
+        && isValidStatusPage(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(pageId)
+        && existing().ownerId == request.auth.uid
+        && isValidStatusPage(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['slug', 'title', 'description', 'monitorIds', 'isPublished', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(pageId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /publicStatusPages/{slug} {
+      allow get: if isValidSlug(slug) && (existing().isPublished == true || (isSignedIn() && existing().ownerId == request.auth.uid));
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isSignedIn()
+        && isValidSlug(slug)
+        && isValidPublicStatusPage(incoming(), slug)
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidSlug(slug)
+        && existing().ownerId == request.auth.uid
+        && isValidPublicStatusPage(incoming(), slug)
+        && incoming().ownerId == existing().ownerId
+        && incoming().slug == existing().slug
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'isPublished', 'overallStatus', 'monitors', 'recentIncidents', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidSlug(slug) && existing().ownerId == request.auth.uid;
+
+      match /subscribers/{subscriberId} {
+        allow get: if isSignedIn()
+          && isValidSlug(slug)
+          && isValidId(subscriberId)
+          && get(/databases/$(database)/documents/publicStatusPages/$(slug)).data.ownerId == request.auth.uid;
+        allow list: if isSignedIn()
+          && isValidSlug(slug)
+          && get(/databases/$(database)/documents/publicStatusPages/$(slug)).data.ownerId == request.auth.uid;
+        allow create: if isValidSlug(slug)
+          && isValidId(subscriberId)
+          && isValidSubscriber(incoming(), slug)
+          && incoming().createdAt == request.time
+          && get(/databases/$(database)/documents/publicStatusPages/$(slug)).data.isPublished == true;
+        allow update: if false;
+        allow delete: if isSignedIn()
+          && isValidSlug(slug)
+          && isValidId(subscriberId)
+          && get(/databases/$(database)/documents/publicStatusPages/$(slug)).data.ownerId == request.auth.uid;
+      }
+    }
+
+    match /auditLogs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isSignedIn()
+        && isValidId(logId)
+        && isValidAuditLog(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}

@@ -1,0 +1,10 @@
+name = "statuspulse-cron-trigger"
+main = "cron-trigger.ts"
+compatibility_date = "2025-01-01"
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+# Configure these via Cloudflare dashboard or `wrangler secret put`:
+# - BACKEND_URL (e.g. https://your-statuspulse-backend.onrender.com)
+# - SCHEDULER_SECRET (must match SCHEDULER_SECRET on Render backend)

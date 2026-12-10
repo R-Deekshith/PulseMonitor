@@ -1,0 +1,219 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated StatusPulse account profile and plan limits.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 254 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "plan": { "type": "string", "enum": ["free"] },
+        "monitorLimit": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "plan", "monitorLimit", "createdAt", "updatedAt"]
+    },
+    "Monitor": {
+      "title": "Monitor",
+      "description": "Website or API endpoint monitor owned by a user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "url": { "type": "string", "minLength": 8, "maxLength": 500, "pattern": "^https?://.+" },
+        "type": { "type": "string", "enum": ["website", "api"] },
+        "method": { "type": "string", "enum": ["GET", "HEAD", "POST"] },
+        "expectedStatusCodes": { "type": "array" },
+        "customHeaders": { "type": "object" },
+        "intervalSeconds": { "type": "integer" },
+        "failureThreshold": { "type": "integer" },
+        "recoveryThreshold": { "type": "integer" },
+        "status": { "type": "string", "enum": ["operational", "degraded", "down", "paused", "pending"] },
+        "consecutiveFailures": { "type": "integer" },
+        "consecutiveSuccesses": { "type": "integer" },
+        "lastCheckAt": { "type": "string", "format": "date-time" },
+        "lastStatusCode": { "type": "integer" },
+        "lastResponseTimeMs": { "type": "integer" },
+        "lastError": { "type": "string", "maxLength": 300 },
+        "uptime24h": { "type": "number" },
+        "avgLatency24h": { "type": "integer" },
+        "totalChecks": { "type": "integer" },
+        "successfulChecks": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "url", "type", "method", "expectedStatusCodes", "intervalSeconds", "failureThreshold", "recoveryThreshold", "status", "consecutiveFailures", "consecutiveSuccesses", "totalChecks", "successfulChecks", "createdAt", "updatedAt"]
+    },
+    "MonitorCheck": {
+      "title": "MonitorCheck",
+      "description": "Individual HTTP/API check execution record.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "monitorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "checkedAt": { "type": "string", "format": "date-time" },
+        "success": { "type": "boolean" },
+        "statusCode": { "type": "integer" },
+        "responseTimeMs": { "type": "integer" },
+        "errorCategory": { "type": "string", "maxLength": 64 },
+        "errorMessage": { "type": "string", "maxLength": 300 }
+      },
+      "required": ["ownerId", "monitorId", "checkedAt", "success", "responseTimeMs", "errorCategory"]
+    },
+    "Incident": {
+      "title": "Incident",
+      "description": "Outage and recovery incident tied to a monitor.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "monitorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "monitorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["active", "resolved"] },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "resolvedAt": { "type": "string", "format": "date-time" },
+        "durationSeconds": { "type": "integer" },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "events": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "monitorId", "monitorName", "status", "startedAt", "reason", "events", "createdAt", "updatedAt"]
+    },
+    "AlertChannel": {
+      "title": "AlertChannel",
+      "description": "User notification channel (email or webhook).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "type": { "type": "string", "enum": ["email", "webhook"] },
+        "target": { "type": "string", "minLength": 3, "maxLength": 300 },
+        "enabled": { "type": "boolean" },
+        "notifyDown": { "type": "boolean" },
+        "notifyRecovery": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "type", "target", "enabled", "notifyDown", "notifyRecovery", "createdAt", "updatedAt"]
+    },
+    "NotificationDelivery": {
+      "title": "NotificationDelivery",
+      "description": "Audit trail of sent, skipped, or failed notifications.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "incidentId": { "type": "string", "maxLength": 128 },
+        "channelId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "channelType": { "type": "string", "enum": ["email", "webhook"] },
+        "eventType": { "type": "string", "enum": ["down", "recovery", "test"] },
+        "status": { "type": "string", "enum": ["sent", "failed", "skipped"] },
+        "attempts": { "type": "integer" },
+        "errorMessage": { "type": "string", "maxLength": 300 },
+        "sentAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "channelId", "channelType", "eventType", "status", "attempts", "sentAt"]
+    },
+    "StatusPage": {
+      "title": "StatusPage",
+      "description": "Private configuration for a user's public status page.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slug": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-z0-9-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 400 },
+        "monitorIds": { "type": "array" },
+        "isPublished": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "slug", "title", "monitorIds", "isPublished", "createdAt", "updatedAt"]
+    },
+    "PublicStatusPage": {
+      "title": "PublicStatusPage",
+      "description": "Sanitized public snapshot for unauthenticated status page visitors.",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-z0-9-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 400 },
+        "isPublished": { "type": "boolean" },
+        "overallStatus": { "type": "string", "enum": ["operational", "degraded", "down", "pending"] },
+        "monitors": { "type": "array" },
+        "recentIncidents": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["slug", "ownerId", "title", "isPublished", "overallStatus", "monitors", "recentIncidents", "updatedAt"]
+    },
+    "Subscriber": {
+      "title": "Subscriber",
+      "description": "Public status page email subscriber (PII isolated).",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-z0-9-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 254 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["slug", "email", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Security and activity audit event for user actions.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "resourceType": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "resourceId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "action", "resourceType", "summary", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profiles keyed by Firebase Auth UID."
+    },
+    "/monitors/{monitorId}": {
+      "schema": { "$ref": "#/entities/Monitor" },
+      "description": "Monitored websites and APIs owned by users."
+    },
+    "/monitors/{monitorId}/checks/{checkId}": {
+      "schema": { "$ref": "#/entities/MonitorCheck" },
+      "description": "Historical check executions for a specific monitor."
+    },
+    "/incidents/{incidentId}": {
+      "schema": { "$ref": "#/entities/Incident" },
+      "description": "Outage and recovery incidents."
+    },
+    "/alertChannels/{channelId}": {
+      "schema": { "$ref": "#/entities/AlertChannel" },
+      "description": "Configured email and webhook alert channels."
+    },
+    "/notificationDeliveries/{deliveryId}": {
+      "schema": { "$ref": "#/entities/NotificationDelivery" },
+      "description": "Delivery audit logs for notifications."
+    },
+    "/statusPages/{pageId}": {
+      "schema": { "$ref": "#/entities/StatusPage" },
+      "description": "User-owned status page configurations."
+    },
+    "/publicStatusPages/{slug}": {
+      "schema": { "$ref": "#/entities/PublicStatusPage" },
+      "description": "Published public-safe status page snapshots readable without PII."
+    },
+    "/publicStatusPages/{slug}/subscribers/{subscriberId}": {
+      "schema": { "$ref": "#/entities/Subscriber" },
+      "description": "Email subscribers for a status page (PII protected: owner read only)."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Account activity and security audit logs."
+    }
+  }
+}
