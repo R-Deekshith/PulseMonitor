@@ -60,6 +60,39 @@ function safeCompareSecret(provided: string, expected: string): boolean {
   return crypto.timingSafeEqual(a, b);
 }
 
+class InputValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'InputValidationError';
+  }
+}
+
+function parseBoundedInteger(
+  value: unknown,
+  field: string,
+  fallback: number,
+  minimum: number,
+  maximum: number,
+): number {
+  if (value === undefined || value === null) return fallback;
+  const parsed =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string' && value.trim() !== ''
+        ? Number(value)
+        : Number.NaN;
+  if (!Number.isFinite(parsed) || !Number.isInteger(parsed)) {
+    throw new InputValidationError(`${field} must be a valid whole number.`);
+  }
+  return Math.min(maximum, Math.max(minimum, parsed));
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
 function parseMonitorInput(body: Record<string, unknown>, defaultIntervalSeconds: number) {
   const name = typeof body.name === 'string' ? body.name.trim().slice(0, 120) : '';
   const url = typeof body.url === 'string' ? body.url.trim().slice(0, 500) : '';
@@ -77,9 +110,15 @@ function parseMonitorInput(body: Record<string, unknown>, defaultIntervalSeconds
       : {},
   );
 
-  const intervalSeconds = Math.max(defaultIntervalSeconds, Number(body.intervalSeconds || defaultIntervalSeconds));
-  const failureThreshold = Math.min(Math.max(Math.round(Number(body.failureThreshold || 2)), 1), 10);
-  const recoveryThreshold = Math.min(Math.max(Math.round(Number(body.recoveryThreshold || 1)), 1), 10);
+  const intervalSeconds = parseBoundedInteger(
+    body.intervalSeconds,
+    'intervalSeconds',
+    defaultIntervalSeconds,
+    defaultIntervalSeconds,
+    86400,
+  );
+  const failureThreshold = parseBoundedInteger(body.failureThreshold, 'failureThreshold', 2, 1, 10);
+  const recoveryThreshold = parseBoundedInteger(body.recoveryThreshold, 'recoveryThreshold', 1, 1, 10);
 
   return {
     name,
@@ -116,7 +155,32 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   };
 
   app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+
+  // Baseline browser security headers. CSP is intentionally not forced here because
+  // the app uses Firebase popup auth, Google Fonts, and user-configured status-page embeds.
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('X-DNS-Prefetch-Control', 'off');
+    res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    next();
+  });
+
   app.use(express.json({ limit: '100kb' }));
+
+  // Mutating API routes accept JSON objects only. Empty bodies are normalized to {}.
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    if (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH') {
+      if (req.body === undefined) req.body = {};
+      if (!isPlainObject(req.body)) {
+        res.status(400).json({ error: 'Request body must be a JSON object.' });
+        return;
+      }
+    }
+    next();
+  });
 
   // Secure CORS policy for /api/* routes (never trust spoofable x-forwarded-host or wildcard origins)
   app.use('/api', (req: Request, res: Response, next: NextFunction) => {
@@ -289,7 +353,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       const monitor = await store.createMonitor(req.user!.uid, input);
       res.status(201).json({ monitor });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to create monitor.' });
+      const status = err instanceof InputValidationError ? 400 : 500;
+      res.status(status).json({ error: err instanceof Error ? err.message : 'Failed to create monitor.' });
     }
   });
 
@@ -333,7 +398,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       const monitor = await store.updateMonitor(req.user!.uid, existing.id, input);
       res.json({ monitor });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to update monitor.' });
+      const status = err instanceof InputValidationError ? 400 : 500;
+      res.status(status).json({ error: err instanceof Error ? err.message : 'Failed to update monitor.' });
     }
   });
 
@@ -1128,6 +1194,31 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
   app.use('/api', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
+  // Keep malformed/oversized JSON failures predictable and never expose stack traces.
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    if (!req.originalUrl.startsWith('/api/')) {
+      next(err);
+      return;
+    }
+
+    const parserError = err as { type?: string };
+    if (parserError?.type === 'entity.parse.failed' || err instanceof SyntaxError) {
+      res.status(400).json({ error: 'Malformed JSON request body.' });
+      return;
+    }
+    if (parserError?.type === 'entity.too.large') {
+      res.status(413).json({ error: 'Request body exceeds the 100 KB limit.' });
+      return;
+    }
+
+    console.error('Unhandled API request error.');
+    res.status(500).json({ error: 'Internal server error.' });
   });
 
   return app;
