@@ -1,6 +1,10 @@
 # StatusPulse — Setup, Supabase PostgreSQL Migration & Operations Guide
 
-## 1. Architecture Overview
+## 1. Runtime Requirement
+
+- **Node.js**: `24.12.0` or newer. The current Firebase dependency tree requires Node.js `>=24.12.0`; use the same runtime for local development, CI, and Render deployments.
+
+## 2. Architecture Overview
 
 - **Frontend**: React 19 + TypeScript + Vite + Tailwind CSS (`src/`), communicating with Express REST endpoints via `src/lib/apiClient.ts` and `authFetch` (Firebase ID token Bearer headers).
 - **Backend**: Node.js + Express (`server.ts`, `server/app.ts`, `server/monitorEngine.ts`, `server/scheduler.ts`, `server/alertDispatcher.ts`, `server/notifications.ts`, `server/ssrf.ts`).
@@ -11,7 +15,7 @@
 
 ---
 
-## 2. Environment Variables (`.env.example`)
+## 3. Environment Variables (`.env.example`)
 
 Configure these in AI Studio Secrets, Render Environment Variables, or local `.env` — **never** commit real secrets to git or prefix server secrets with `VITE_`:
 
@@ -33,7 +37,7 @@ Configure these in AI Studio Secrets, Render Environment Variables, or local `.e
 
 ---
 
-## 3. Supabase PostgreSQL Setup & Migrations
+## 4. Supabase PostgreSQL Setup & Migrations
 
 1. Create a free project in **Supabase** (https://supabase.com/dashboard).
 2. Open **Project Settings -> Database** (or **Connect**):
@@ -61,7 +65,7 @@ Configure these in AI Studio Secrets, Render Environment Variables, or local `.e
 
 ---
 
-## 4. Firestore-to-PostgreSQL Data Migration (Preserving Existing Data)
+## 5. Firestore-to-PostgreSQL Data Migration (Preserving Existing Data)
 
 Existing Firebase Authentication users and Cloud Firestore resources (`firestore.rules`, `firebase-blueprint.json`, `firebase-applet-config.json`, and stored Firestore documents) are **not deleted**.
 
@@ -83,7 +87,7 @@ To safely copy any existing Firestore records into Supabase PostgreSQL:
 
 ---
 
-## 5. Cloud Deployment Instructions
+## 6. Cloud Deployment Instructions
 
 ### A. Backend on Render (Free Web Service)
 1. Push repository to GitHub.
@@ -115,7 +119,7 @@ To safely copy any existing Firestore records into Supabase PostgreSQL:
 
 ---
 
-## 6. Database Backup, Retention & Restore (PostgreSQL)
+## 7. Database Backup, Retention & Restore (PostgreSQL)
 
 1. **7-Day Raw Check Retention**: Run via **Settings -> Run 7-Day Retention Cleanup** (`POST /api/retention/cleanup`). Removes raw rows in `monitor_checks` older than `FREE_PLAN_RETENTION_DAYS` while preserving aggregated monitor counters and incident history.
 2. **Logical Backup (`pg_dump`)**:
