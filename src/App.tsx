@@ -238,6 +238,17 @@ function StatusPulseApp() {
     return unsub;
   }, []);
 
+  // Keep the rendered view in sync with browser Back / Forward navigation.
+  useEffect(() => {
+    const syncRouteFromLocation = () => {
+      setPublicSlug(getInitialPublicSlug());
+      setSubscriberTokens(getInitialSubscriberTokens());
+    };
+
+    window.addEventListener('popstate', syncRouteFromLocation);
+    return () => window.removeEventListener('popstate', syncRouteFromLocation);
+  }, []);
+
   const refreshWorkspace = useCallback(async () => {
     const [userProfile, mons, incs, chns, dels, pages, logs] = await Promise.all([
       fetchMyProfile(),
