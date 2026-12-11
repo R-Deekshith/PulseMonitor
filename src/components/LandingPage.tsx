@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ArrowRight, Check, Server, ShieldCheck } from 'lucide-react';
 import type { PlanLimits } from '../types/statuspulse.ts';
+import { LegalModal, type LegalDocument } from './LegalModal.tsx';
 
 interface LandingPageProps {
   onOpenAuth: (mode: 'signin' | 'signup') => void;
@@ -10,6 +11,7 @@ interface LandingPageProps {
 export function LandingPage({ onOpenAuth, limits }: LandingPageProps) {
   const [heroImgError, setHeroImgError] = useState(false);
   const [hwImgError, setHwImgError] = useState(false);
+  const [legalDocument, setLegalDocument] = useState<LegalDocument | null>(null);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
@@ -328,9 +330,15 @@ export function LandingPage({ onOpenAuth, limits }: LandingPageProps) {
       <footer className="border-t border-slate-200 bg-white">
         <div className="max-w-7xl mx-auto px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
           <div>StatusPulse &middot; Website &amp; API Uptime Monitoring</div>
-          <div className="flex items-center gap-6">
+          <div className="flex flex-wrap items-center justify-center gap-4 sm:gap-6">
             <a href="#features" className="hover:text-slate-900 transition-colors">Features</a>
             <a href="#architecture" className="hover:text-slate-900 transition-colors">Architecture</a>
+            <button type="button" onClick={() => setLegalDocument('privacy')} className="hover:text-slate-900 transition-colors cursor-pointer">
+              Privacy Notice
+            </button>
+            <button type="button" onClick={() => setLegalDocument('terms')} className="hover:text-slate-900 transition-colors cursor-pointer">
+              Demo Terms
+            </button>
             <button
               type="button"
               onClick={() => onOpenAuth('signin')}
@@ -341,6 +349,7 @@ export function LandingPage({ onOpenAuth, limits }: LandingPageProps) {
           </div>
         </div>
       </footer>
+      <LegalModal document={legalDocument} onClose={() => setLegalDocument(null)} />
     </div>
   );
 }
