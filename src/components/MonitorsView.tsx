@@ -243,6 +243,163 @@ export function MonitorsView({
     }
   };
 
+  const renderFormModal = () => (
+    <>
+      {/* Add / Edit Monitor Modal */}
+      {showFormModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6">
+            <div className="flex items-center justify-between mb-5">
+              <h2 className="font-display text-lg font-bold text-slate-900">
+                {editingMonitor ? 'Edit Monitor' : 'Add Website or API Monitor'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowFormModal(false)}
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {formError && (
+              <div className="mb-4 p-3 rounded-lg border border-red-200 bg-red-50 text-xs text-red-800">
+                {formError}
+              </div>
+            )}
+
+            <form onSubmit={handleSubmitForm} className="space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Monitor Name</label>
+                <input
+                  type="text"
+                  required
+                  maxLength={120}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="e.g. Production Marketing Site"
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Target URL (HTTPS or HTTP)</label>
+                <input
+                  type="url"
+                  required
+                  maxLength={500}
+                  value={url}
+                  onChange={(e) => setUrl(e.target.value)}
+                  placeholder="https://example.com/health"
+                  className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Monitor Type</label>
+                  <select
+                    value={type}
+                    onChange={(e) => setType(e.target.value as MonitorType)}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  >
+                    <option value="website">Website</option>
+                    <option value="api">API Endpoint</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">HTTP Method</label>
+                  <select
+                    value={method}
+                    onChange={(e) => setMethod(e.target.value as HttpMethod)}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  >
+                    <option value="GET">GET</option>
+                    <option value="HEAD">HEAD</option>
+                    <option value="POST">POST</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Expected HTTP Status Codes (comma-separated)
+                </label>
+                <input
+                  type="text"
+                  value={expectedCodesText}
+                  onChange={(e) => setExpectedCodesText(e.target.value)}
+                  placeholder="200, 201, 204"
+                  className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Failures Before Incident
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={10}
+                    value={failureThreshold}
+                    onChange={(e) => setFailureThreshold(Number(e.target.value))}
+                    className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Successes Before Recovery
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={10}
+                    value={recoveryThreshold}
+                    onChange={(e) => setRecoveryThreshold(Number(e.target.value))}
+                    className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Custom Non-Secret Headers (optional, one per line: Key: Value)
+                </label>
+                <textarea
+                  rows={2}
+                  value={headersText}
+                  onChange={(e) => setHeadersText(e.target.value)}
+                  placeholder="Accept: application/json"
+                  className="w-full px-3 py-2 text-xs font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowFormModal(false)}
+                  className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+                >
+                  {saving ? 'Validating & Saving...' : editingMonitor ? 'Save Changes' : 'Create Monitor'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </>
+  );
+
   // Detail View
   if (selectedMonitor) {
     const now = Date.now();
@@ -527,6 +684,7 @@ export function MonitorsView({
             </>
           )}
         </div>
+      {renderFormModal()}
       </div>
     );
   }
@@ -690,158 +848,7 @@ export function MonitorsView({
         )}
       </div>
 
-      {/* Add / Edit Monitor Modal */}
-      {showFormModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6">
-            <div className="flex items-center justify-between mb-5">
-              <h2 className="font-display text-lg font-bold text-slate-900">
-                {editingMonitor ? 'Edit Monitor' : 'Add Website or API Monitor'}
-              </h2>
-              <button
-                type="button"
-                onClick={() => setShowFormModal(false)}
-                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {formError && (
-              <div className="mb-4 p-3 rounded-lg border border-red-200 bg-red-50 text-xs text-red-800">
-                {formError}
-              </div>
-            )}
-
-            <form onSubmit={handleSubmitForm} className="space-y-4">
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Monitor Name</label>
-                <input
-                  type="text"
-                  required
-                  maxLength={120}
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. Production Marketing Site"
-                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Target URL (HTTPS or HTTP)</label>
-                <input
-                  type="url"
-                  required
-                  maxLength={500}
-                  value={url}
-                  onChange={(e) => setUrl(e.target.value)}
-                  placeholder="https://example.com/health"
-                  className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Monitor Type</label>
-                  <select
-                    value={type}
-                    onChange={(e) => setType(e.target.value as MonitorType)}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  >
-                    <option value="website">Website</option>
-                    <option value="api">API Endpoint</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">HTTP Method</label>
-                  <select
-                    value={method}
-                    onChange={(e) => setMethod(e.target.value as HttpMethod)}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  >
-                    <option value="GET">GET</option>
-                    <option value="HEAD">HEAD</option>
-                    <option value="POST">POST</option>
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Expected HTTP Status Codes (comma-separated)
-                </label>
-                <input
-                  type="text"
-                  value={expectedCodesText}
-                  onChange={(e) => setExpectedCodesText(e.target.value)}
-                  placeholder="200, 201, 204"
-                  className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Failures Before Incident
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={10}
-                    value={failureThreshold}
-                    onChange={(e) => setFailureThreshold(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Successes Before Recovery
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={10}
-                    value={recoveryThreshold}
-                    onChange={(e) => setRecoveryThreshold(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Custom Non-Secret Headers (optional, one per line: Key: Value)
-                </label>
-                <textarea
-                  rows={2}
-                  value={headersText}
-                  onChange={(e) => setHeadersText(e.target.value)}
-                  placeholder="Accept: application/json"
-                  className="w-full px-3 py-2 text-xs font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowFormModal(false)}
-                  className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
-                >
-                  {saving ? 'Validating & Saving...' : editingMonitor ? 'Save Changes' : 'Create Monitor'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      {renderFormModal()}
 
       {/* Delete Confirmation Modal */}
       {confirmDelete && (
