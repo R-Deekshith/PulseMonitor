@@ -1,4 +1,8 @@
-import { authFetch } from './firebase.ts';
+async function authFetch(input: string, init: RequestInit = {}): Promise<Response> {
+  const firebase = await import('./firebase.ts');
+  return firebase.authFetch(input, init);
+}
+
 import type {
   AlertChannel,
   AuditLogEntry,

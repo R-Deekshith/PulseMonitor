@@ -23,6 +23,38 @@ function closeServer(server: http.Server): Promise<void> {
   });
 }
 
+test('production health check reports unavailable when PostgreSQL is missing or disconnected', async () => {
+  const previousNodeEnv = process.env['NODE_ENV'];
+  process.env['NODE_ENV'] = 'production';
+
+  try {
+    for (const dbStatus of [
+      { configured: false, connected: false, error: 'DATABASE_URL is not configured.' },
+      { configured: true, connected: false, error: 'Database connection check failed.' },
+    ]) {
+      const store = new MemoryStatusPulseStore();
+      store.checkHealth = async () => dbStatus;
+      const server = createApiApp({ store }).listen(0, '127.0.0.1');
+
+      try {
+        const port = await listenAsync(server);
+        const response = await fetch(`http://127.0.0.1:${port}/api/health`);
+        const body = (await response.json()) as { ok: boolean; database: { configured: boolean; connected: boolean } };
+
+        assert.equal(response.status, 503);
+        assert.equal(body.ok, false);
+        assert.equal(body.database.configured, dbStatus.configured);
+        assert.equal(body.database.connected, false);
+      } finally {
+        await closeServer(server);
+      }
+    }
+  } finally {
+    if (previousNodeEnv === undefined) delete process.env['NODE_ENV'];
+    else process.env['NODE_ENV'] = previousNodeEnv;
+  }
+});
+
 test('End-to-end API, multi-tenant isolation, persistent scheduler, incident lifecycle, webhooks, and public status pages', async () => {
   let targetHealthy = true;
   const receivedWebhooks: Array<{ headers: http.IncomingHttpHeaders; body: string }> = [];
@@ -54,6 +86,8 @@ test('End-to-end API, multi-tenant isolation, persistent scheduler, incident lif
 
   const sharedStore = new MemoryStatusPulseStore();
   const schedulerSecret = 'test-cron-secret-value-12345';
+  const previousWebhookSecret = process.env['WEBHOOK_SIGNING_SECRET'];
+  process.env['WEBHOOK_SIGNING_SECRET'] = 'api-test-hmac-secret';
 
   // Strict unauthenticated app (uses default requireFirebaseAuth)
   const strictApp = createApiApp({ store: sharedStore });
@@ -375,6 +409,8 @@ test('End-to-end API, multi-tenant isolation, persistent scheduler, incident lif
       closeServer(apiServer),
       closeServer(ssrfServer),
     ]);
+    if (previousWebhookSecret === undefined) delete process.env['WEBHOOK_SIGNING_SECRET'];
+    else process.env['WEBHOOK_SIGNING_SECRET'] = previousWebhookSecret;
   }
 });
 

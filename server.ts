@@ -1,3 +1,5 @@
+import './instrumentation.ts';
+import * as Sentry from '@sentry/node';
 import 'dotenv/config';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,15 +26,17 @@ async function startServer() {
       }
     } catch (err) {
       console.error(
-        'PostgreSQL startup migration check failed:',
+        'PostgreSQL startup migration check failed; refusing to start with an unverified schema:',
         err instanceof Error ? err.message : err,
       );
+      throw err;
     }
   } else {
     console.warn('DATABASE_URL is not set. Configure Supabase PostgreSQL DATABASE_URL in Secrets/.env.');
   }
 
   const app = createApiApp();
+  let closeViteServer: (() => Promise<void>) | undefined;
 
   if (process.env['NODE_ENV'] !== 'production') {
     const { createServer: createViteServer } = await import('vite');
@@ -40,6 +44,7 @@ async function startServer() {
       server: { middlewareMode: true },
       appType: 'spa',
     });
+    closeViteServer = () => vite.close();
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
@@ -53,6 +58,7 @@ async function startServer() {
   const FIVE_MINUTES_MS = config.defaultIntervalSeconds * 1000;
   const intervalHandle = setInterval(() => {
     void monitorScheduler.runDueChecks('internal').catch((err) => {
+      Sentry.captureException(err);
       console.error('Internal scheduler cycle failed:', err);
     });
   }, FIVE_MINUTES_MS);
@@ -64,18 +70,28 @@ async function startServer() {
 
   const shutdown = async () => {
     clearInterval(intervalHandle);
-    server.close();
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => {
+        if (error) reject(error);
+        else resolve();
+      });
+    });
+    await closeViteServer?.();
     await closeDbPool();
+    await Sentry.flush(2000);
   };
-  process.once('SIGTERM', () => {
-    void shutdown();
-  });
-  process.once('SIGINT', () => {
-    void shutdown();
-  });
+  const handleShutdown = (signal: 'SIGTERM' | 'SIGINT') => {
+    void shutdown().catch((err: unknown) => {
+      Sentry.captureException(err);
+      console.error(`Graceful shutdown failed after ${signal}:`, err);
+    });
+  };
+  process.once('SIGTERM', () => handleShutdown('SIGTERM'));
+  process.once('SIGINT', () => handleShutdown('SIGINT'));
 }
 
 startServer().catch((err) => {
+  Sentry.captureException(err);
   console.error('Fatal server startup error:', err);
-  process.exit(1);
+  void Sentry.flush(2000).finally(() => process.exit(1));
 });

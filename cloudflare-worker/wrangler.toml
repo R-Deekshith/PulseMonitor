@@ -8,6 +8,6 @@ crons = ["*/5 * * * *"]
 [vars]
 BACKEND_URL = "https://statuspulse-backend-zdap.onrender.com"
 
-# Configure these via Cloudflare dashboard or `wrangler secret put`:
-# - BACKEND_URL (e.g. https://your-statuspulse-backend.onrender.com)
-# - SCHEDULER_SECRET (must match SCHEDULER_SECRET on Render backend)
+# BACKEND_URL is a non-secret public endpoint configured in [vars] above.
+# Set only SCHEDULER_SECRET via `wrangler secret put SCHEDULER_SECRET`;
+# it must match SCHEDULER_SECRET on the Render backend.

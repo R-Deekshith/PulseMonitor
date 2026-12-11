@@ -8,9 +8,9 @@
 
 - **Frontend**: React 19 + TypeScript + Vite + Tailwind CSS (`src/`), communicating with Express REST endpoints via `src/lib/apiClient.ts` and `authFetch` (Firebase ID token Bearer headers).
 - **Backend**: Node.js + Express (`server.ts`, `server/app.ts`, `server/monitorEngine.ts`, `server/scheduler.ts`, `server/alertDispatcher.ts`, `server/notifications.ts`, `server/ssrf.ts`).
-- **Authentication**: Firebase Authentication (Google Sign-In + Email/Password). Express verifies every Firebase ID token server-side (`server/firebaseAdmin.ts`) and derives `owner_uid` exclusively from the verified `uid`.
+- **Authentication**: Firebase Authentication (Google Sign-In and Email/Password with email verification and password reset). Express verifies every Firebase ID token server-side (`server/firebaseAdmin.ts`) and derives `owner_uid` exclusively from the verified `uid`.
 - **Database**: **PostgreSQL hosted on Supabase**, accessed via the standard **`pg`** driver (`server/db/pool.ts`, `server/db/pgRepository.ts`) with parameterized SQL queries (`$1, $2, ...`) and versioned SQL migrations (`db/migrations/001_initial_schema.sql`).
-- **5-Minute Scheduler**: PostgreSQL-backed `MonitorScheduler` (`server/scheduler.ts`) using PostgreSQL advisory locks (`pg_try_advisory_lock`) and `scheduler_runs` logs, triggered every 5 minutes (`*/5 * * * *`) by Cloudflare Workers Cron (`cloudflare-worker/cron-trigger.ts`) and a local 5-minute server interval loop (`server.ts`). Continues monitoring 24/7 even when no browser is open.
+- **5-Minute Scheduler**: PostgreSQL-backed `MonitorScheduler` (`server/scheduler.ts`) using PostgreSQL advisory locks (`pg_try_advisory_lock`) and `scheduler_runs` logs. The backend runs its own 5-minute interval loop (`server.ts`), so monitoring continues without a browser or a separate cron service. Cloudflare Workers Cron (`cloudflare-worker/cron-trigger.ts`) is an optional external trigger/backup.
 - **Notifications**: Resend transactional email API (`RESEND_API_KEY`, `EMAIL_FROM`) and SSRF-validated HMAC-SHA256 webhooks (`WEBHOOK_SIGNING_SECRET`).
 
 ---
@@ -24,10 +24,13 @@ Configure these in AI Studio Secrets, Render Environment Variables, or local `.e
 | `DATABASE_URL` | Supabase Dashboard -> Connect -> Transaction/Session Pooler URI | Runtime PostgreSQL connection string for Express & scheduler |
 | `DIRECT_URL` | Supabase Dashboard -> Connect -> Direct Connection URI (port 5432) | Used by SQL migration & data migration scripts |
 | `PGSSL` | `require` (default for Supabase) or `disable` (local Postgres) | Controls TLS verification for `pg.Pool` |
-| `SCHEDULER_SECRET` | Generate via `openssl rand -hex 32` | Authenticates `POST /api/scheduler/run` from Cloudflare Workers |
+| `SCHEDULER_SECRET` | Generate via `openssl rand -hex 32` when using the optional Cloudflare Worker | Authenticates external `POST /api/scheduler/run` requests; not needed by the internal scheduler |
 | `RESEND_API_KEY` | Resend Dashboard -> API Keys | Sends outage & recovery emails |
 | `EMAIL_FROM` | Verified sender domain in Resend (e.g. `alerts@yourdomain.com`) | Sender address for transactional emails |
-| `WEBHOOK_SIGNING_SECRET` | Generate via `openssl rand -hex 32` | Signs outbound webhook payloads with `X-StatusPulse-Signature` |
+| `WEBHOOK_SIGNING_SECRET` | Generate via `openssl rand -hex 32` | Required before enabling webhook alert channels; signs outbound payloads with `X-StatusPulse-Signature` |
+| `SENTRY_DSN` | Optional: Sentry -> backend project -> Client Keys (DSN) | Optional backend error reporting; StatusPulse works without it |
+| `VITE_SENTRY_DSN` | Optional: Sentry -> frontend project -> Client Keys (DSN) | Optional browser error reporting; available at Vite build time |
+| `SENTRY_ENVIRONMENT` | Optional deployment label, e.g. `production` | Labels optional Sentry events; defaults to `NODE_ENV` or `development` |
 | `FRONTEND_URL` | Cloudflare Pages URL (if hosting frontend separately) | Allowed CORS origin for authenticated `/api/*` requests |
 | `FREE_PLAN_MAX_MONITORS` | Default `10` | Configurable monitor limit per user |
 | `FREE_PLAN_CHECK_INTERVAL_SECONDS` | Default `300` | Check interval (5 minutes) |
@@ -52,6 +55,11 @@ Configure these in AI Studio Secrets, Render Environment Variables, or local `.e
    npm run db:migrate
    ```
    *(The Express server in `server.ts` also automatically checks and applies pending SQL migrations on startup when `DATABASE_URL` is set.)*
+
+### Data API access boundary
+
+StatusPulse uses Firebase Authentication plus its Express API and a server-side `pg` connection; it does not use Supabase's anon/authenticated/service-role Data API for application data. Migration `003_restrict_data_api_access.sql` therefore revokes those roles' access to application tables and sequences, revokes client execution of the `rls_auto_enable()` event-trigger function, and removes the corresponding default grants for future objects created by `postgres`. RLS remains enabled as defense in depth. Do not add direct browser access to these tables without designing and testing explicit ownership policies first.
+
 5. Start full-stack server on port 3000:
    ```bash
    npm run dev
@@ -95,22 +103,25 @@ To safely copy any existing Firestore records into Supabase PostgreSQL:
 3. **Build Command**: `npm install && npm run build`
 4. **Start Command**: `npm start` (`tsx server.ts`)
 5. **Health Check Path**: `/api/health`
-6. Add environment variables (`DATABASE_URL`, `DIRECT_URL`, `PGSSL=require`, `SCHEDULER_SECRET`, `RESEND_API_KEY`, `EMAIL_FROM`, `WEBHOOK_SIGNING_SECRET`, `FRONTEND_URL`, `NODE_ENV=production`).
-7. Verify `https://<your-render-app>.onrender.com/api/health` returns `"database":{"configured":true,"connected":true}`.
+6. Add the required environment variables (`DATABASE_URL`, `DIRECT_URL`, `PGSSL=require`, `RESEND_API_KEY`, `EMAIL_FROM`, and `NODE_ENV=production`; set `FRONTEND_URL` when using a separate frontend origin). `SCHEDULER_SECRET` is needed only if you enable the optional Cloudflare Worker trigger. `WEBHOOK_SIGNING_SECRET` is optional unless webhook alert channels are enabled. Sentry variables (`SENTRY_DSN`, `VITE_SENTRY_DSN`, `SENTRY_ENVIRONMENT`) are optional observability integrations and are not required for StatusPulse to run.
+7. In Firebase Console -> Authentication -> Sign-in method, enable Google and Email/Password providers; configure the production domain under Authorized domains. Email/password sign-ups require the Firebase verification email action to be enabled.
+8. In Google Cloud Console, restrict the Firebase browser API key to the Firebase APIs this app uses and the production website HTTP referrers. The browser key is public by design; its restrictions protect quota and prevent unrelated origins from using it.
+9. Verify `https://<your-render-app>.onrender.com/api/health` returns `"database":{"configured":true,"connected":true}`.
 
 ### B. Frontend on Cloudflare Pages (Optional Separate Static Host)
 1. Create a project in **Cloudflare Pages** linked to your GitHub repo.
 2. **Build Command**: `npm run build`
 3. **Build Output Directory**: `dist`
-4. Proxy `/api/*` requests to your Render backend URL, set `FRONTEND_URL` on Render, and add your Cloudflare Pages domain under **Firebase Console -> Authentication -> Settings -> Authorized Domains**.
+4. Proxy `/api/*` requests to your Render backend URL, set `FRONTEND_URL` on Render, and add your Cloudflare Pages domain under **Firebase Console -> Authentication -> Settings -> Authorized Domains**. Sentry is optional and does not need to be configured.
 
-### C. 5-Minute Cron Scheduler on Cloudflare Workers
+### C. Optional External Scheduler Trigger on Cloudflare Workers
+The Render backend already runs an internal 5-minute scheduler. This Worker is optional and can be used as an additional external trigger; it is not required for core monitoring.
+
 1. Install Wrangler: `npm install -g wrangler` and `wrangler login`.
-2. Inside `cloudflare-worker/`:
-   - `wrangler secret put BACKEND_URL` (your Render backend URL)
-   - `wrangler secret put SCHEDULER_SECRET` (must match `SCHEDULER_SECRET` on Render)
+2. Inside `cloudflare-worker/`, keep `BACKEND_URL` in `wrangler.toml` under `[vars]` (it is a public endpoint, not a secret). Set only the secret:
+   - `wrangler secret put SCHEDULER_SECRET` (must match `SCHEDULER_SECRET` on the Render backend)
 3. Deploy: `wrangler deploy`
-4. Every 5 minutes (`*/5 * * * *`), Cloudflare triggers `POST /api/scheduler/run`, which loads due monitors directly from Supabase PostgreSQL, executes checks, records check history, opens/resolves incidents, and sends Resend/webhook alerts—even with zero browsers open.
+4. When deployed, Cloudflare triggers `POST /api/scheduler/run` every 5 minutes (`*/5 * * * *`). PostgreSQL advisory locks prevent overlapping runs with the backend scheduler.
 
 ### D. Resend Transactional Email
 1. Create a Resend account at https://resend.com and verify your sending domain.

@@ -151,6 +151,26 @@ test('executeHttpCheck performs real HTTP checks, detects HTTP errors, timeouts,
   }
 });
 
+test('sendWebhookNotification refuses unsigned delivery when webhook signing is not configured', async () => {
+  const previousSecret = process.env['WEBHOOK_SIGNING_SECRET'];
+  delete process.env['WEBHOOK_SIGNING_SECRET'];
+
+  try {
+    const result = await sendWebhookNotification({
+      url: 'https://hooks.example.test/status',
+      eventType: 'test',
+      payload: { monitorName: 'Config guard test' },
+    });
+
+    assert.equal(result.status, 'skipped');
+    assert.equal(result.attempts, 0);
+    assert.equal(result.errorMessage, 'WEBHOOK_SIGNING_SECRET is not configured on the server.');
+  } finally {
+    if (previousSecret === undefined) delete process.env['WEBHOOK_SIGNING_SECRET'];
+    else process.env['WEBHOOK_SIGNING_SECRET'] = previousSecret;
+  }
+});
+
 test('sendWebhookNotification pins DNS IPs, blocks DNS rebinding & unsafe redirects, enforces timeouts/size limits, and signs payloads', async () => {
   let receivedHost = '';
   let receivedSig = '';
@@ -335,6 +355,8 @@ test('sendWebhookNotification pins DNS IPs, blocks DNS rebinding & unsafe redire
 });
 
 test('sendWebhookNotification rejects redirect to embedded credentials, IPv6 link-local, metadata host, and hop-2 rebinding', async () => {
+  const previousSecret = process.env['WEBHOOK_SIGNING_SECRET'];
+  process.env['WEBHOOK_SIGNING_SECRET'] = 'unit-test-hmac-secret';
   const redirectTargets = [
     'http://user:pass@evil.example.com/secret',
     'http://[fe80::1]/latest',
@@ -376,6 +398,8 @@ test('sendWebhookNotification rejects redirect to embedded credentials, IPv6 lin
   } finally {
     redirectServer.close();
     redirectServer.closeAllConnections?.();
+    if (previousSecret === undefined) delete process.env['WEBHOOK_SIGNING_SECRET'];
+    else process.env['WEBHOOK_SIGNING_SECRET'] = previousSecret;
   }
 });
 
