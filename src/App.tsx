@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
+import { lazy, useCallback, useEffect, useState } from 'react';
+import type { User } from 'firebase/auth';
 import {
   Activity,
   AlertTriangle,
@@ -10,15 +10,17 @@ import {
   Settings,
   X,
 } from 'lucide-react';
-import { AuthView } from './components/AuthView.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
-import { IncidentsView } from './components/IncidentsView.tsx';
-import { LandingPage } from './components/LandingPage.tsx';
-import { MonitorsView } from './components/MonitorsView.tsx';
-import { OverviewView } from './components/OverviewView.tsx';
-import { PublicStatusPageView } from './components/PublicStatusPageView.tsx';
-import { SettingsView } from './components/SettingsView.tsx';
-import { StatusPagesView } from './components/StatusPagesView.tsx';
+
+// Keep route-sized views out of the initial bundle; load each view when it is first shown.
+const AuthView = lazy(() => import('./components/AuthView.tsx').then((m) => ({ default: m.AuthView })));
+const IncidentsView = lazy(() => import('./components/IncidentsView.tsx').then((m) => ({ default: m.IncidentsView })));
+const LandingPage = lazy(() => import('./components/LandingPage.tsx').then((m) => ({ default: m.LandingPage })));
+const MonitorsView = lazy(() => import('./components/MonitorsView.tsx').then((m) => ({ default: m.MonitorsView })));
+const OverviewView = lazy(() => import('./components/OverviewView.tsx').then((m) => ({ default: m.OverviewView })));
+const PublicStatusPageView = lazy(() => import('./components/PublicStatusPageView.tsx').then((m) => ({ default: m.PublicStatusPageView })));
+const SettingsView = lazy(() => import('./components/SettingsView.tsx').then((m) => ({ default: m.SettingsView })));
+const StatusPagesView = lazy(() => import('./components/StatusPagesView.tsx').then((m) => ({ default: m.StatusPagesView })));
 import {
   addIncidentEvent,
   confirmSubscriberToken,
@@ -46,7 +48,6 @@ import {
   updateMonitor,
   updateMyDisplayName,
 } from './lib/apiClient.ts';
-import { auth, logOut } from './lib/firebase.ts';
 import type {
   AlertChannel,
   AuditLogEntry,
@@ -226,16 +227,30 @@ function StatusPulseApp() {
       .catch(() => undefined);
   }, []);
 
-  // Subscribe to Firebase Auth state
+  // Load Firebase Auth on demand so the public landing page does not pay its bundle cost.
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (user) => {
-      setFirebaseUser(user);
-      setAuthReady(true);
-      if (user) {
-        setAuthScreenMode('none');
-      }
-    });
-    return unsub;
+    let active = true;
+    let unsubscribe: (() => void) | undefined;
+    void Promise.all([import('firebase/auth'), import('./lib/firebase.ts')])
+      .then(([authSdk, firebase]) => {
+        if (!active) return;
+        unsubscribe = authSdk.onAuthStateChanged(firebase.auth, (user) => {
+          // Never expose the authenticated workspace to an unverified email/password account.
+          const verifiedUser = user && (!user.email || user.emailVerified) ? user : null;
+          setFirebaseUser(verifiedUser);
+          setAuthReady(true);
+          if (verifiedUser) setAuthScreenMode('none');
+        });
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        setBannerError(err instanceof Error ? err.message : 'Unable to initialize authentication.');
+        setAuthReady(true);
+      });
+    return () => {
+      active = false;
+      unsubscribe?.();
+    };
   }, []);
 
   const refreshWorkspace = useCallback(async () => {
@@ -450,7 +465,11 @@ function StatusPulseApp() {
           </div>
           <button
             type="button"
-            onClick={() => logOut()}
+            onClick={() => {
+              void import('./lib/firebase.ts').then(({ logOut }) => logOut()).catch((err: unknown) => {
+                setBannerError(err instanceof Error ? err.message : 'Unable to sign out.');
+              });
+            }}
             className="w-full flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" />

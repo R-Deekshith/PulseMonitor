@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import express, { type Request, type Response, type NextFunction } from 'express';
+import * as Sentry from '@sentry/node';
 import {
   dispatchAlertsForTransition,
   dispatchChannelNotification,
@@ -60,6 +61,39 @@ function safeCompareSecret(provided: string, expected: string): boolean {
   return crypto.timingSafeEqual(a, b);
 }
 
+class InputValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'InputValidationError';
+  }
+}
+
+function parseBoundedInteger(
+  value: unknown,
+  field: string,
+  fallback: number,
+  minimum: number,
+  maximum: number,
+): number {
+  if (value === undefined || value === null) return fallback;
+  const parsed =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string' && value.trim() !== ''
+        ? Number(value)
+        : Number.NaN;
+  if (!Number.isFinite(parsed) || !Number.isInteger(parsed)) {
+    throw new InputValidationError(`${field} must be a valid whole number.`);
+  }
+  return Math.min(maximum, Math.max(minimum, parsed));
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
 function parseMonitorInput(body: Record<string, unknown>, defaultIntervalSeconds: number) {
   const name = typeof body.name === 'string' ? body.name.trim().slice(0, 120) : '';
   const url = typeof body.url === 'string' ? body.url.trim().slice(0, 500) : '';
@@ -77,9 +111,15 @@ function parseMonitorInput(body: Record<string, unknown>, defaultIntervalSeconds
       : {},
   );
 
-  const intervalSeconds = Math.max(defaultIntervalSeconds, Number(body.intervalSeconds || defaultIntervalSeconds));
-  const failureThreshold = Math.min(Math.max(Math.round(Number(body.failureThreshold || 2)), 1), 10);
-  const recoveryThreshold = Math.min(Math.max(Math.round(Number(body.recoveryThreshold || 1)), 1), 10);
+  const intervalSeconds = parseBoundedInteger(
+    body.intervalSeconds,
+    'intervalSeconds',
+    defaultIntervalSeconds,
+    defaultIntervalSeconds,
+    86400,
+  );
+  const failureThreshold = parseBoundedInteger(body.failureThreshold, 'failureThreshold', 2, 1, 10);
+  const recoveryThreshold = parseBoundedInteger(body.recoveryThreshold, 'recoveryThreshold', 1, 1, 10);
 
   return {
     name,
@@ -116,7 +156,32 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   };
 
   app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+
+  // Baseline browser security headers. CSP is intentionally not forced here because
+  // the app uses Firebase popup auth, Google Fonts, and user-configured status-page embeds.
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('X-DNS-Prefetch-Control', 'off');
+    res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    next();
+  });
+
   app.use(express.json({ limit: '100kb' }));
+
+  // Mutating API routes accept JSON objects only. Empty bodies are normalized to {}.
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    if (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH') {
+      if (req.body === undefined) req.body = {};
+      if (!isPlainObject(req.body)) {
+        res.status(400).json({ error: 'Request body must be a JSON object.' });
+        return;
+      }
+    }
+    next();
+  });
 
   // Secure CORS policy for /api/* routes (never trust spoofable x-forwarded-host or wildcard origins)
   app.use('/api', (req: Request, res: Response, next: NextFunction) => {
@@ -174,8 +239,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   app.get('/api/health', async (_req: Request, res: Response) => {
     const liveConfig = getAppConfig();
     const dbStatus = await store.checkHealth();
-    res.json({
-      ok: true,
+    const databaseReady = dbStatus.configured && dbStatus.connected;
+    const isProduction = process.env['NODE_ENV'] === 'production';
+    res.status(isProduction && !databaseReady ? 503 : 200).json({
+      ok: databaseReady,
       service: 'StatusPulse',
       timestamp: new Date().toISOString(),
       database: dbStatus,
@@ -203,6 +270,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       const monitorCount = await store.countUserMonitors(req.user!.uid);
       res.json({ profile, usage: { monitorCount } });
     } catch (err) {
+      Sentry.captureException(err);
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load profile.' });
     }
   });
@@ -222,6 +290,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       );
       res.json({ profile });
     } catch (err) {
+      Sentry.captureException(err);
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to update profile.' });
     }
   });
@@ -251,6 +320,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       const monitors = await store.listMonitors(req.user!.uid);
       res.json({ monitors });
     } catch (err) {
+      Sentry.captureException(err);
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to list monitors.' });
     }
   });
@@ -289,7 +359,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       const monitor = await store.createMonitor(req.user!.uid, input);
       res.status(201).json({ monitor });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to create monitor.' });
+      const status = err instanceof InputValidationError ? 400 : 500;
+      if (status >= 500) Sentry.captureException(err);
+      res.status(status).json({ error: err instanceof Error ? err.message : 'Failed to create monitor.' });
     }
   });
 
@@ -302,6 +374,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
       res.json({ monitor });
     } catch (err) {
+      Sentry.captureException(err);
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to fetch monitor.' });
     }
   });
@@ -333,7 +406,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       const monitor = await store.updateMonitor(req.user!.uid, existing.id, input);
       res.json({ monitor });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to update monitor.' });
+      const status = err instanceof InputValidationError ? 400 : 500;
+      if (status >= 500) Sentry.captureException(err);
+      res.status(status).json({ error: err instanceof Error ? err.message : 'Failed to update monitor.' });
     }
   });
 
@@ -346,6 +421,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
       res.json({ monitor });
     } catch (err) {
+      Sentry.captureException(err);
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to pause monitor.' });
     }
   });
@@ -359,6 +435,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
       res.json({ monitor });
     } catch (err) {
+      Sentry.captureException(err);
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to resume monitor.' });
     }
   });
@@ -372,6 +449,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
       res.json({ deleted: true });
     } catch (err) {
+      Sentry.captureException(err);
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to delete monitor.' });
     }
   });
@@ -470,6 +548,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
       res.json(recorded);
     } catch (err) {
+      Sentry.captureException(err);
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to run check.' });
     }
   });
@@ -561,6 +640,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         monitors: refreshed,
       });
     } catch (err) {
+      Sentry.captureException(err);
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to run monitors.' });
     }
   });
@@ -585,6 +665,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       });
       res.json(result);
     } catch (err) {
+      Sentry.captureException(err);
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to list monitor checks.' });
     }
   });
@@ -595,6 +676,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       const incidents = await store.listIncidents(req.user!.uid);
       res.json({ incidents });
     } catch (err) {
+      Sentry.captureException(err);
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to list incidents.' });
     }
   });
@@ -613,6 +695,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
       res.json({ incident });
     } catch (err) {
+      Sentry.captureException(err);
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to add incident update.' });
     }
   });
@@ -647,6 +730,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
       res.json({ incident });
     } catch (err) {
+      Sentry.captureException(err);
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to resolve incident.' });
     }
   });
@@ -657,6 +741,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       const channels = await store.listAlertChannels(req.user!.uid);
       res.json({ channels });
     } catch (err) {
+      Sentry.captureException(err);
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to list alert channels.' });
     }
   });
@@ -706,6 +791,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       });
       res.status(201).json({ channel });
     } catch (err) {
+      Sentry.captureException(err);
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to create alert channel.' });
     }
   });
@@ -725,6 +811,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
       res.json({ channel: updated });
     } catch (err) {
+      Sentry.captureException(err);
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to update alert channel.' });
     }
   });
@@ -738,6 +825,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
       res.json({ deleted: true });
     } catch (err) {
+      Sentry.captureException(err);
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to delete alert channel.' });
     }
   });
@@ -779,6 +867,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       );
       res.json({ delivery });
     } catch (err) {
+      Sentry.captureException(err);
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to test alert channel.' });
     }
   });
@@ -788,6 +877,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       const deliveries = await store.listNotificationDeliveries(req.user!.uid);
       res.json({ deliveries });
     } catch (err) {
+      Sentry.captureException(err);
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to list deliveries.' });
     }
   });
@@ -798,6 +888,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       const pages = await store.listStatusPages(req.user!.uid);
       res.json({ pages });
     } catch (err) {
+      Sentry.captureException(err);
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to list status pages.' });
     }
   });
@@ -828,6 +919,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(201).json({ page });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to save status page.';
+      if (!message.includes('slug')) Sentry.captureException(err);
       res.status(message.includes('slug') ? 400 : 500).json({ error: message });
     }
   });
@@ -859,6 +951,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to update status page.';
       const status = message.includes('not found') ? 404 : message.includes('slug') ? 400 : 500;
+      if (status >= 500) Sentry.captureException(err);
       res.status(status).json({ error: message });
     }
   });
@@ -872,6 +965,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
       res.json({ deleted: true });
     } catch (err) {
+      Sentry.captureException(err);
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to delete status page.' });
     }
   });
@@ -886,6 +980,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
       res.json({ snapshot });
     } catch (err) {
+      Sentry.captureException(err);
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load public status page.' });
     }
   });
@@ -973,6 +1068,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Subscription failed.';
+      if (!message.includes('not found')) Sentry.captureException(err);
       res.status(message.includes('not found') ? 404 : 500).json({ error: message });
     }
   });
@@ -1070,6 +1166,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       const auditLogs = await store.listAuditLogs(req.user!.uid);
       res.json({ auditLogs });
     } catch (err) {
+      Sentry.captureException(err);
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load audit logs.' });
     }
   });
@@ -1080,6 +1177,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       const removed = await store.cleanupOldChecks(req.user!.uid, liveConfig.retentionDays);
       res.json({ removed, retentionDays: liveConfig.retentionDays });
     } catch (err) {
+      Sentry.captureException(err);
       res.status(500).json({ error: err instanceof Error ? err.message : 'Retention cleanup failed.' });
     }
   });
@@ -1113,6 +1211,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       });
       res.json({ ok: true, summary });
     } catch (err) {
+      Sentry.captureException(err);
       res.status(500).json({ error: err instanceof Error ? err.message : 'Scheduler run failed.' });
     }
   });
@@ -1122,12 +1221,41 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       const runs = await store.listSchedulerRuns(25);
       res.json({ runs });
     } catch (err) {
+      Sentry.captureException(err);
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to list scheduler runs.' });
     }
   });
 
   app.use('/api', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
+  // Capture uncaught route and middleware failures before the safe API error response.
+  Sentry.setupExpressErrorHandler(app);
+
+  // Keep malformed/oversized JSON failures predictable and never expose stack traces.
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    if (!req.originalUrl.startsWith('/api/')) {
+      next(err);
+      return;
+    }
+
+    const parserError = err as { type?: string };
+    if (parserError?.type === 'entity.parse.failed' || err instanceof SyntaxError) {
+      res.status(400).json({ error: 'Malformed JSON request body.' });
+      return;
+    }
+    if (parserError?.type === 'entity.too.large') {
+      res.status(413).json({ error: 'Request body exceeds the 100 KB limit.' });
+      return;
+    }
+
+    console.error('Unhandled API request error.');
+    res.status(500).json({ error: 'Internal server error.' });
   });
 
   return app;

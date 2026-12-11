@@ -7,7 +7,7 @@ import { runSqlMigrations } from '../server/db/migrate.ts';
 import { PgStatusPulseStore } from '../server/db/pgRepository.ts';
 import { createPoolFromUrl } from '../server/db/pool.ts';
 
-test('001_initial_schema.sql and 002_subscriber_verification_and_deliveries.sql define required tables and indexes', async () => {
+test('database migrations define the schema, subscriber lifecycle, and Data API security boundaries', async () => {
   const schema001Path = path.resolve(process.cwd(), 'db/migrations/001_initial_schema.sql');
   const sql001 = await fs.readFile(schema001Path, 'utf8');
 
@@ -46,6 +46,20 @@ test('001_initial_schema.sql and 002_subscriber_verification_and_deliveries.sql 
 
   for (const token of required002Tokens) {
     assert.ok(sql002.includes(token), `Expected 002 migration SQL to contain "${token}"`);
+  }
+
+  const schema003Path = path.resolve(process.cwd(), 'db/migrations/003_restrict_data_api_access.sql');
+  const sql003 = await fs.readFile(schema003Path, 'utf8');
+  const required003Tokens = [
+    'REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public',
+    'REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public',
+    'REVOKE EXECUTE ON FUNCTION public.rls_auto_enable()',
+    'ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public',
+    'REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated, service_role',
+  ];
+
+  for (const token of required003Tokens) {
+    assert.ok(sql003.includes(token), `Expected 003 security migration SQL to contain "${token}"`);
   }
 });
 

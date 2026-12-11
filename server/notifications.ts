@@ -125,6 +125,14 @@ export async function sendWebhookNotification(
   options: SendWebhookOptions = {},
 ): Promise<NotificationOutcome> {
   const config = getAppConfig();
+  if (!config.webhookSigningSecret) {
+    return {
+      status: 'skipped',
+      attempts: 0,
+      errorMessage: 'WEBHOOK_SIGNING_SECRET is not configured on the server.',
+    };
+  }
+
   const timeoutMs = Math.min(Math.max(options.timeoutMs ?? 7000, 250), 20000);
   const maxResponseBytes = Math.min(Math.max(options.maxResponseBytes ?? 65536, 1024), config.maxResponseBytes);
   const maxRedirects = Math.min(Math.max(options.maxRedirects ?? config.maxRedirects, 0), 5);

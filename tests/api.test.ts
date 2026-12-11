@@ -23,6 +23,38 @@ function closeServer(server: http.Server): Promise<void> {
   });
 }
 
+test('production health check reports unavailable when PostgreSQL is missing or disconnected', async () => {
+  const previousNodeEnv = process.env['NODE_ENV'];
+  process.env['NODE_ENV'] = 'production';
+
+  try {
+    for (const dbStatus of [
+      { configured: false, connected: false, error: 'DATABASE_URL is not configured.' },
+      { configured: true, connected: false, error: 'Database connection check failed.' },
+    ]) {
+      const store = new MemoryStatusPulseStore();
+      store.checkHealth = async () => dbStatus;
+      const server = createApiApp({ store }).listen(0, '127.0.0.1');
+
+      try {
+        const port = await listenAsync(server);
+        const response = await fetch(`http://127.0.0.1:${port}/api/health`);
+        const body = (await response.json()) as { ok: boolean; database: { configured: boolean; connected: boolean } };
+
+        assert.equal(response.status, 503);
+        assert.equal(body.ok, false);
+        assert.equal(body.database.configured, dbStatus.configured);
+        assert.equal(body.database.connected, false);
+      } finally {
+        await closeServer(server);
+      }
+    }
+  } finally {
+    if (previousNodeEnv === undefined) delete process.env['NODE_ENV'];
+    else process.env['NODE_ENV'] = previousNodeEnv;
+  }
+});
+
 test('End-to-end API, multi-tenant isolation, persistent scheduler, incident lifecycle, webhooks, and public status pages', async () => {
   let targetHealthy = true;
   const receivedWebhooks: Array<{ headers: http.IncomingHttpHeaders; body: string }> = [];
@@ -54,6 +86,8 @@ test('End-to-end API, multi-tenant isolation, persistent scheduler, incident lif
 
   const sharedStore = new MemoryStatusPulseStore();
   const schedulerSecret = 'test-cron-secret-value-12345';
+  const previousWebhookSecret = process.env['WEBHOOK_SIGNING_SECRET'];
+  process.env['WEBHOOK_SIGNING_SECRET'] = 'api-test-hmac-secret';
 
   // Strict unauthenticated app (uses default requireFirebaseAuth)
   const strictApp = createApiApp({ store: sharedStore });
@@ -375,6 +409,8 @@ test('End-to-end API, multi-tenant isolation, persistent scheduler, incident lif
       closeServer(apiServer),
       closeServer(ssrfServer),
     ]);
+    if (previousWebhookSecret === undefined) delete process.env['WEBHOOK_SIGNING_SECRET'];
+    else process.env['WEBHOOK_SIGNING_SECRET'] = previousWebhookSecret;
   }
 });
 
@@ -779,3 +815,91 @@ test('Subscriber email failure honesty, rate limiting, CORS hardening, JSON 404,
   }
 });
 
+
+
+test('API request hardening: security headers, JSON parser errors, object bodies, and bounded monitor settings', async () => {
+  const store = new MemoryStatusPulseStore();
+  const app = createApiApp({
+    store,
+    authMiddleware: (req, _res, next) => {
+      req.user = {
+        uid: 'hardening_user',
+        email: 'hardening@example.test',
+        name: 'Hardening User',
+        email_verified: true,
+      } as never;
+      next();
+    },
+    allowLoopbackInTest: true,
+  });
+  const server = app.listen(0, '127.0.0.1');
+  const port = await listenAsync(server);
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    const health = await fetch(`${baseUrl}/api/health`);
+    assert.equal(health.status, 200);
+    assert.equal(health.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(health.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+    assert.equal(health.headers.get('x-dns-prefetch-control'), 'off');
+    assert.equal(health.headers.get('x-powered-by'), null);
+
+    const malformed = await fetch(`${baseUrl}/api/scheduler/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{"forceAll":',
+    });
+    assert.equal(malformed.status, 400);
+    assert.match(malformed.headers.get('content-type') || '', /application\/json/);
+    assert.deepEqual(await malformed.json(), { error: 'Malformed JSON request body.' });
+
+    const oversized = await fetch(`${baseUrl}/api/scheduler/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ payload: 'x'.repeat(110 * 1024) }),
+    });
+    assert.equal(oversized.status, 413);
+    assert.deepEqual(await oversized.json(), { error: 'Request body exceeds the 100 KB limit.' });
+
+    const arrayBody = await fetch(`${baseUrl}/api/monitors`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify([]),
+    });
+    assert.equal(arrayBody.status, 400);
+    assert.deepEqual(await arrayBody.json(), { error: 'Request body must be a JSON object.' });
+
+    const invalidNumber = await fetch(`${baseUrl}/api/monitors`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Invalid interval',
+        url: 'http://127.0.0.1/health',
+        intervalSeconds: 'not-a-number',
+      }),
+    });
+    assert.equal(invalidNumber.status, 400);
+    assert.match((await invalidNumber.json() as { error: string }).error, /intervalSeconds/);
+
+    const bounded = await fetch(`${baseUrl}/api/monitors`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Bounded interval',
+        url: 'http://127.0.0.1/health',
+        intervalSeconds: 999999,
+        failureThreshold: 100,
+        recoveryThreshold: 0,
+      }),
+    });
+    assert.equal(bounded.status, 201);
+    const boundedBody = await bounded.json() as {
+      monitor: { intervalSeconds: number; failureThreshold: number; recoveryThreshold: number };
+    };
+    assert.equal(boundedBody.monitor.intervalSeconds, 86400);
+    assert.equal(boundedBody.monitor.failureThreshold, 10);
+    assert.equal(boundedBody.monitor.recoveryThreshold, 1);
+  } finally {
+    await closeServer(server);
+  }
+});
