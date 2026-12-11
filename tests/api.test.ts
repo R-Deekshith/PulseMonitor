@@ -814,7 +814,7 @@ test('API request hardening: security headers, JSON parser errors, object bodies
       body: '{"forceAll":',
     });
     assert.equal(malformed.status, 400);
-    assert.match(malformed.headers.get('content-type') || '', /application\\/json/);
+    assert.match(malformed.headers.get('content-type') || '', /application\/json/);
     assert.deepEqual(await malformed.json(), { error: 'Malformed JSON request body.' });
 
     const oversized = await fetch(`${baseUrl}/api/scheduler/run`, {
