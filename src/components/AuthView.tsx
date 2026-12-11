@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ArrowLeft, Loader2, ShieldCheck } from 'lucide-react';
 import { signInWithGoogle } from '../lib/firebase.ts';
+import { LegalModal, type LegalDocument } from './LegalModal.tsx';
 
 interface AuthViewProps {
   initialMode: 'signin' | 'signup';
@@ -9,7 +10,8 @@ interface AuthViewProps {
 
 export function AuthView({ initialMode, onBack }: AuthViewProps) {
   const [mode, setMode] = useState<'signin' | 'signup'>(initialMode);
-  const [agreedTerms, setAgreedTerms] = useState(true);
+  const [agreedTerms, setAgreedTerms] = useState(false);
+  const [legalDocument, setLegalDocument] = useState<LegalDocument | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -107,6 +109,14 @@ export function AuthView({ initialMode, onBack }: AuthViewProps) {
               </span>
             </label>
           )}
+          <div className="mb-5 flex flex-wrap gap-x-4 gap-y-2 text-xs text-slate-500">
+            <button type="button" onClick={() => setLegalDocument('terms')} className="underline hover:text-blue-700">
+              Demo Terms
+            </button>
+            <button type="button" onClick={() => setLegalDocument('privacy')} className="underline hover:text-blue-700">
+              Project Privacy Notice
+            </button>
+          </div>
 
           <button
             type="button"
@@ -132,6 +142,7 @@ export function AuthView({ initialMode, onBack }: AuthViewProps) {
           </div>
         </div>
       </div>
+      <LegalModal document={legalDocument} onClose={() => setLegalDocument(null)} />
     </div>
   );
 }
