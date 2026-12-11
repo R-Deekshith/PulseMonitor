@@ -1,4 +1,8 @@
-import { dispatchAlertsForTransition } from './alertDispatcher.ts';
+import {
+  dispatchAlertsForTransition,
+  dispatchSubscriberAlertsForMonitorTransition,
+  type AlertDispatchOptions,
+} from './alertDispatcher.ts';
 import { getAppConfig } from './config.ts';
 import { PgStatusPulseStore } from './db/pgRepository.ts';
 import type { SchedulerRunRecord, StatusPulseStore } from './db/types.ts';
@@ -22,6 +26,7 @@ export class MonitorScheduler {
       ownerId?: string;
       allowLoopbackInTest?: boolean;
       store?: StatusPulseStore;
+      dispatchOptions?: AlertDispatchOptions;
     } = {},
   ): Promise<SchedulerRunSummary> {
     const store = options.store || this.defaultStore;
@@ -107,7 +112,10 @@ export class MonitorScheduler {
 
       let successCount = 0;
       let failureCount = 0;
-      const urlOpts = { allowLoopbackInTest: Boolean(options.allowLoopbackInTest) };
+      const urlOpts: AlertDispatchOptions = {
+        allowLoopbackInTest: Boolean(options.allowLoopbackInTest),
+        ...options.dispatchOptions,
+      };
 
       const settled = await runBoundedBatch(dueMonitors, config.monitorConcurrency, async (mon) => {
         const result = await executeHttpCheck(
@@ -128,33 +136,63 @@ export class MonitorScheduler {
         }
 
         if (recorded?.openedIncident) {
-          await dispatchAlertsForTransition(
-            {
-              ownerId: mon.ownerId,
-              incidentId: recorded.incidentId,
-              eventType: 'down',
-              monitorName: mon.name,
-              monitorUrl: mon.url,
-              reason: result.errorMessage || result.errorCategory,
-              durationSeconds: null,
-            },
-            store,
-            urlOpts,
-          ).catch(() => undefined);
+          const reason = result.errorMessage || result.errorCategory;
+          await Promise.all([
+            dispatchAlertsForTransition(
+              {
+                ownerId: mon.ownerId,
+                incidentId: recorded.incidentId,
+                eventType: 'down',
+                monitorName: mon.name,
+                monitorUrl: mon.url,
+                reason,
+                durationSeconds: null,
+              },
+              store,
+              urlOpts,
+            ).catch(() => undefined),
+            dispatchSubscriberAlertsForMonitorTransition(
+              {
+                monitorId: mon.id,
+                incidentId: recorded.incidentId,
+                eventType: 'down',
+                monitorName: mon.name,
+                reason,
+                durationSeconds: null,
+              },
+              store,
+              urlOpts,
+            ).catch(() => undefined),
+          ]);
         } else if (recorded?.resolvedIncident) {
-          await dispatchAlertsForTransition(
-            {
-              ownerId: mon.ownerId,
-              incidentId: recorded.incidentId,
-              eventType: 'recovery',
-              monitorName: mon.name,
-              monitorUrl: mon.url,
-              reason: `Recovered with HTTP ${result.statusCode ?? 'OK'} in ${result.responseTimeMs} ms.`,
-              durationSeconds: recorded.durationSeconds,
-            },
-            store,
-            urlOpts,
-          ).catch(() => undefined);
+          const reason = `Recovered with HTTP ${result.statusCode ?? 'OK'} in ${result.responseTimeMs} ms.`;
+          await Promise.all([
+            dispatchAlertsForTransition(
+              {
+                ownerId: mon.ownerId,
+                incidentId: recorded.incidentId,
+                eventType: 'recovery',
+                monitorName: mon.name,
+                monitorUrl: mon.url,
+                reason,
+                durationSeconds: recorded.durationSeconds,
+              },
+              store,
+              urlOpts,
+            ).catch(() => undefined),
+            dispatchSubscriberAlertsForMonitorTransition(
+              {
+                monitorId: mon.id,
+                incidentId: recorded.incidentId,
+                eventType: 'recovery',
+                monitorName: mon.name,
+                reason,
+                durationSeconds: recorded.durationSeconds,
+              },
+              store,
+              urlOpts,
+            ).catch(() => undefined),
+          ]);
         }
 
         return result;

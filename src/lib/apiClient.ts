@@ -400,7 +400,6 @@ export async function fetchPublicStatusPage(slug: string): Promise<PublicStatusP
   const s = data.snapshot;
   return {
     slug: String(s.slug),
-    ownerId: String(s.ownerId || ''),
     title: String(s.title),
     description: String(s.description || ''),
     isPublished: Boolean(s.isPublished),
@@ -411,12 +410,49 @@ export async function fetchPublicStatusPage(slug: string): Promise<PublicStatusP
   };
 }
 
-export async function subscribeToPublicStatusPage(slug: string, email: string): Promise<void> {
+export async function subscribeToPublicStatusPage(slug: string, email: string) {
   const cleanSlug = slug.trim().toLowerCase();
   const resp = await fetch(`/api/public/status/${encodeURIComponent(cleanSlug)}/subscribers`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email }),
   });
-  await parseJsonOrThrow<{ subscribed: boolean }>(resp, 'Unable to subscribe right now.');
+  return parseJsonOrThrow<{
+    subscribed: boolean;
+    pendingConfirmation: boolean;
+    alreadySubscribed: boolean;
+    emailSent: boolean;
+    deliveryStatus: 'sent' | 'failed' | 'skipped' | 'already_active';
+    message: string;
+  }>(resp, 'Unable to subscribe right now.');
+}
+
+export async function confirmSubscriberToken(token: string) {
+  const resp = await fetch('/api/public/subscribers/confirm', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token }),
+  });
+  return parseJsonOrThrow<{
+    confirmed: boolean;
+    alreadyConfirmed?: boolean;
+    statusPageSlug?: string;
+    statusPageTitle?: string;
+    message: string;
+  }>(resp, 'Unable to confirm subscription.');
+}
+
+export async function unsubscribeSubscriberToken(token: string) {
+  const resp = await fetch('/api/public/subscribers/unsubscribe', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token }),
+  });
+  return parseJsonOrThrow<{
+    unsubscribed: boolean;
+    alreadyUnsubscribed?: boolean;
+    statusPageSlug?: string;
+    statusPageTitle?: string;
+    message: string;
+  }>(resp, 'Unable to process unsubscribe request.');
 }

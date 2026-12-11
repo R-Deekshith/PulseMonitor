@@ -1,11 +1,21 @@
 import crypto from 'node:crypto';
 import express, { type Request, type Response, type NextFunction } from 'express';
-import { dispatchAlertsForTransition, dispatchChannelNotification } from './alertDispatcher.ts';
+import {
+  dispatchAlertsForTransition,
+  dispatchChannelNotification,
+  dispatchSubscriberAlertsForMonitorTransition,
+  generateSubscriberToken,
+  hashSubscriberToken,
+  resolvePublicAppBaseUrl,
+  sendSubscriberConfirmationEmail,
+  type AlertDispatchOptions,
+} from './alertDispatcher.ts';
 import { getAppConfig } from './config.ts';
 import { PgStatusPulseStore } from './db/pgRepository.ts';
 import type { HttpMethod, MonitorType, StatusPulseStore } from './db/types.ts';
 import { requireFirebaseAuth, type AuthenticatedRequest } from './firebaseAdmin.ts';
 import { executeHttpCheck, runBoundedBatch, sanitizeCustomHeaders } from './monitorEngine.ts';
+import type { SendEmailOptions } from './notifications.ts';
 import { MonitorScheduler } from './scheduler.ts';
 import { SsrfValidationError, validateMonitorUrl } from './ssrf.ts';
 
@@ -20,6 +30,13 @@ function createRateLimiter(maxRequests: number, windowMs: number) {
   return (req: Request, res: Response, next: NextFunction): void => {
     const key = req.ip || req.socket.remoteAddress || 'unknown';
     const now = Date.now();
+    if (buckets.size > 1000) {
+      for (const [bucketKey, entry] of buckets.entries()) {
+        if (now >= entry.resetAt) {
+          buckets.delete(bucketKey);
+        }
+      }
+    }
     let bucket = buckets.get(key);
     if (!bucket || now >= bucket.resetAt) {
       bucket = { count: 0, resetAt: now + windowMs };
@@ -27,6 +44,8 @@ function createRateLimiter(maxRequests: number, windowMs: number) {
     }
     bucket.count++;
     if (bucket.count > maxRequests) {
+      const retryAfterSec = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
+      res.setHeader('Retry-After', String(retryAfterSec));
       res.status(429).json({ error: 'Too many requests. Please slow down and try again shortly.' });
       return;
     }
@@ -80,6 +99,8 @@ export interface CreateApiAppOptions {
   allowLoopbackInTest?: boolean;
   schedulerSecretOverride?: string;
   store?: StatusPulseStore;
+  emailOptions?: SendEmailOptions;
+  publicBaseUrl?: string;
 }
 
 export function createApiApp(options: CreateApiAppOptions = {}) {
@@ -88,21 +109,28 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   const store = options.store || new PgStatusPulseStore();
   const scheduler = new MonitorScheduler(store);
   const requireAuth = options.authMiddleware || requireFirebaseAuth;
-  const urlValidationOpts = { allowLoopbackInTest: Boolean(options.allowLoopbackInTest) };
+  const dispatchOpts: AlertDispatchOptions = {
+    allowLoopbackInTest: Boolean(options.allowLoopbackInTest),
+    emailOptions: options.emailOptions,
+    publicBaseUrl: options.publicBaseUrl,
+  };
 
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '100kb' }));
 
-  // Secure CORS policy for /api/* routes (never wildcard on authenticated endpoints)
+  // Secure CORS policy for /api/* routes (never trust spoofable x-forwarded-host or wildcard origins)
   app.use('/api', (req: Request, res: Response, next: NextFunction) => {
     const origin = req.headers.origin;
-    const hostHeader = req.headers['x-forwarded-host'] || req.headers.host;
+    const hostHeader = typeof req.headers.host === 'string' ? req.headers.host.trim() : '';
     const isSameHost =
-      origin &&
-      hostHeader &&
+      Boolean(origin && hostHeader) &&
       (origin === `https://${hostHeader}` || origin === `http://${hostHeader}`);
 
-    if (origin && (config.allowedOrigins.includes(origin) || isSameHost)) {
+    const normalizedAllowed = config.allowedOrigins
+      .map((o) => o.replace(/\/+$/, ''))
+      .filter((o) => /^https?:\/\//i.test(o));
+
+    if (origin && (normalizedAllowed.includes(origin) || isSameHost)) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
@@ -119,6 +147,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   app.use('/api', createRateLimiter(180, 60_000));
   const checkLimiter = createRateLimiter(45, 60_000);
   const publicSubscribeLimiter = createRateLimiter(15, 60_000);
+  const publicTokenLimiter = createRateLimiter(30, 60_000);
 
   const requireDatabase = (_req: Request, res: Response, next: NextFunction) => {
     if (!store.isConfigured()) {
@@ -206,7 +235,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
 
     try {
-      await validateMonitorUrl(url, urlValidationOpts);
+      await validateMonitorUrl(url, dispatchOpts);
       res.json({ valid: true });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'URL validation failed.';
@@ -249,7 +278,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
 
       try {
-        await validateMonitorUrl(input.url, urlValidationOpts);
+        await validateMonitorUrl(input.url, dispatchOpts);
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Target URL failed security validation.';
         const code = err instanceof SsrfValidationError ? err.code : 'INVALID_URL';
@@ -293,7 +322,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
 
       try {
-        await validateMonitorUrl(input.url, urlValidationOpts);
+        await validateMonitorUrl(input.url, dispatchOpts);
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Target URL failed security validation.';
         const code = err instanceof SsrfValidationError ? err.code : 'INVALID_URL';
@@ -367,7 +396,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           expectedStatusCodes: monitor.expectedStatusCodes,
           customHeaders: monitor.customHeaders,
         },
-        urlValidationOpts,
+        dispatchOpts,
       );
 
       const recorded = await store.recordMonitorCheckTransaction(monitor.id, req.user!.uid, result);
@@ -376,34 +405,67 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         return;
       }
 
+      const reqBaseUrl = options.publicBaseUrl || resolvePublicAppBaseUrl(`${req.protocol}://${req.get('host') || 'localhost:3000'}`);
+      const transitionDispatchOpts: AlertDispatchOptions = { ...dispatchOpts, publicBaseUrl: reqBaseUrl };
+
       if (recorded.openedIncident) {
-        await dispatchAlertsForTransition(
-          {
-            ownerId: req.user!.uid,
-            incidentId: recorded.incidentId,
-            eventType: 'down',
-            monitorName: monitor.name,
-            monitorUrl: monitor.url,
-            reason: result.errorMessage || result.errorCategory,
-            durationSeconds: null,
-          },
-          store,
-          urlValidationOpts,
-        ).catch(() => undefined);
+        const reason = result.errorMessage || result.errorCategory;
+        await Promise.all([
+          dispatchAlertsForTransition(
+            {
+              ownerId: req.user!.uid,
+              incidentId: recorded.incidentId,
+              eventType: 'down',
+              monitorName: monitor.name,
+              monitorUrl: monitor.url,
+              reason,
+              durationSeconds: null,
+            },
+            store,
+            transitionDispatchOpts,
+          ).catch(() => undefined),
+          dispatchSubscriberAlertsForMonitorTransition(
+            {
+              monitorId: monitor.id,
+              incidentId: recorded.incidentId,
+              eventType: 'down',
+              monitorName: monitor.name,
+              reason,
+              durationSeconds: null,
+            },
+            store,
+            transitionDispatchOpts,
+          ).catch(() => undefined),
+        ]);
       } else if (recorded.resolvedIncident) {
-        await dispatchAlertsForTransition(
-          {
-            ownerId: req.user!.uid,
-            incidentId: recorded.incidentId,
-            eventType: 'recovery',
-            monitorName: monitor.name,
-            monitorUrl: monitor.url,
-            reason: `Recovered with HTTP ${result.statusCode ?? 'OK'} in ${result.responseTimeMs} ms.`,
-            durationSeconds: recorded.durationSeconds,
-          },
-          store,
-          urlValidationOpts,
-        ).catch(() => undefined);
+        const reason = `Recovered with HTTP ${result.statusCode ?? 'OK'} in ${result.responseTimeMs} ms.`;
+        await Promise.all([
+          dispatchAlertsForTransition(
+            {
+              ownerId: req.user!.uid,
+              incidentId: recorded.incidentId,
+              eventType: 'recovery',
+              monitorName: monitor.name,
+              monitorUrl: monitor.url,
+              reason,
+              durationSeconds: recorded.durationSeconds,
+            },
+            store,
+            transitionDispatchOpts,
+          ).catch(() => undefined),
+          dispatchSubscriberAlertsForMonitorTransition(
+            {
+              monitorId: monitor.id,
+              incidentId: recorded.incidentId,
+              eventType: 'recovery',
+              monitorName: monitor.name,
+              reason,
+              durationSeconds: recorded.durationSeconds,
+            },
+            store,
+            transitionDispatchOpts,
+          ).catch(() => undefined),
+        ]);
       }
 
       res.json(recorded);
@@ -417,6 +479,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     try {
       const liveConfig = getAppConfig();
       const monitors = (await store.listMonitors(req.user!.uid)).filter((m) => m.status !== 'paused');
+      const reqBaseUrl = options.publicBaseUrl || resolvePublicAppBaseUrl(`${req.protocol}://${req.get('host') || 'localhost:3000'}`);
+      const transitionDispatchOpts: AlertDispatchOptions = { ...dispatchOpts, publicBaseUrl: reqBaseUrl };
 
       const settled = await runBoundedBatch(monitors, liveConfig.monitorConcurrency, async (mon) => {
         const result = await executeHttpCheck(
@@ -426,37 +490,67 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             expectedStatusCodes: mon.expectedStatusCodes,
             customHeaders: mon.customHeaders,
           },
-          urlValidationOpts,
+          dispatchOpts,
         );
         const recorded = await store.recordMonitorCheckTransaction(mon.id, req.user!.uid, result);
         if (recorded?.openedIncident) {
-          await dispatchAlertsForTransition(
-            {
-              ownerId: req.user!.uid,
-              incidentId: recorded.incidentId,
-              eventType: 'down',
-              monitorName: mon.name,
-              monitorUrl: mon.url,
-              reason: result.errorMessage || result.errorCategory,
-              durationSeconds: null,
-            },
-            store,
-            urlValidationOpts,
-          ).catch(() => undefined);
+          const reason = result.errorMessage || result.errorCategory;
+          await Promise.all([
+            dispatchAlertsForTransition(
+              {
+                ownerId: req.user!.uid,
+                incidentId: recorded.incidentId,
+                eventType: 'down',
+                monitorName: mon.name,
+                monitorUrl: mon.url,
+                reason,
+                durationSeconds: null,
+              },
+              store,
+              transitionDispatchOpts,
+            ).catch(() => undefined),
+            dispatchSubscriberAlertsForMonitorTransition(
+              {
+                monitorId: mon.id,
+                incidentId: recorded.incidentId,
+                eventType: 'down',
+                monitorName: mon.name,
+                reason,
+                durationSeconds: null,
+              },
+              store,
+              transitionDispatchOpts,
+            ).catch(() => undefined),
+          ]);
         } else if (recorded?.resolvedIncident) {
-          await dispatchAlertsForTransition(
-            {
-              ownerId: req.user!.uid,
-              incidentId: recorded.incidentId,
-              eventType: 'recovery',
-              monitorName: mon.name,
-              monitorUrl: mon.url,
-              reason: `Recovered with HTTP ${result.statusCode ?? 'OK'} in ${result.responseTimeMs} ms.`,
-              durationSeconds: recorded.durationSeconds,
-            },
-            store,
-            urlValidationOpts,
-          ).catch(() => undefined);
+          const reason = `Recovered with HTTP ${result.statusCode ?? 'OK'} in ${result.responseTimeMs} ms.`;
+          await Promise.all([
+            dispatchAlertsForTransition(
+              {
+                ownerId: req.user!.uid,
+                incidentId: recorded.incidentId,
+                eventType: 'recovery',
+                monitorName: mon.name,
+                monitorUrl: mon.url,
+                reason,
+                durationSeconds: recorded.durationSeconds,
+              },
+              store,
+              transitionDispatchOpts,
+            ).catch(() => undefined),
+            dispatchSubscriberAlertsForMonitorTransition(
+              {
+                monitorId: mon.id,
+                incidentId: recorded.incidentId,
+                eventType: 'recovery',
+                monitorName: mon.name,
+                reason,
+                durationSeconds: recorded.durationSeconds,
+              },
+              store,
+              transitionDispatchOpts,
+            ).catch(() => undefined),
+          ]);
         }
         return recorded;
       });
@@ -525,11 +619,32 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
   app.post('/api/incidents/:id/resolve', requireAuth, requireDatabase, async (req: AuthenticatedRequest, res: Response) => {
     try {
+      const existingIncidents = await store.listIncidents(req.user!.uid);
+      const before = existingIncidents.find((i) => i.id === String(req.params.id));
       const incident = await store.resolveIncident(req.user!.uid, String(req.params.id));
       if (!incident) {
         res.status(404).json({ error: 'Incident not found.' });
         return;
       }
+
+      if (before && before.status === 'active' && incident.status === 'resolved') {
+        const reqBaseUrl =
+          options.publicBaseUrl ||
+          resolvePublicAppBaseUrl(`${req.protocol}://${req.get('host') || 'localhost:3000'}`);
+        await dispatchSubscriberAlertsForMonitorTransition(
+          {
+            monitorId: incident.monitorId,
+            incidentId: incident.id,
+            eventType: 'recovery',
+            monitorName: incident.monitorName,
+            reason: 'Marked resolved by operator.',
+            durationSeconds: incident.durationSeconds,
+          },
+          store,
+          { ...dispatchOpts, publicBaseUrl: reqBaseUrl },
+        ).catch(() => undefined);
+      }
+
       res.json({ incident });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to resolve incident.' });
@@ -573,7 +688,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         }
       } else {
         try {
-          await validateMonitorUrl(cleanTarget, urlValidationOpts);
+          await validateMonitorUrl(cleanTarget, dispatchOpts);
         } catch (err) {
           res.status(400).json({
             error: err instanceof Error ? err.message : 'Webhook URL failed security validation.',
@@ -636,7 +751,19 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         return;
       }
 
-      const origin = (req.body as { originUrl?: string } | undefined)?.originUrl || 'https://statuspulse.app';
+      const rawOrigin = (req.body as { originUrl?: unknown } | undefined)?.originUrl;
+      let origin = 'https://statuspulse.app';
+      if (typeof rawOrigin === 'string' && rawOrigin.trim()) {
+        try {
+          const parsedOrigin = new URL(rawOrigin.trim().slice(0, 200));
+          if (parsedOrigin.protocol === 'http:' || parsedOrigin.protocol === 'https:') {
+            origin = parsedOrigin.origin;
+          }
+        } catch {
+          // Keep safe default origin
+        }
+      }
+
       const delivery = await dispatchChannelNotification(
         {
           ownerId: req.user!.uid,
@@ -648,7 +775,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           channel: { id: channel.id, type: channel.type, target: channel.target },
         },
         store,
-        urlValidationOpts,
+        dispatchOpts,
       );
       res.json({ delivery });
     } catch (err) {
@@ -766,17 +893,176 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   app.post('/api/public/status/:slug/subscribers', requireDatabase, publicSubscribeLimiter, async (req: Request, res: Response) => {
     try {
       const { email } = req.body as { email?: unknown };
-      if (typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+      if (!cleanEmail || cleanEmail.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
         res.status(400).json({ error: 'Please provide a valid email address.' });
         return;
       }
-      const result = await store.subscribeToStatusPage(String(req.params.slug), email);
-      res.status(201).json(result);
+
+      const confirmToken = generateSubscriberToken();
+      const unsubToken = generateSubscriberToken();
+      const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+
+      const subResult = await store.subscribeToStatusPage(String(req.params.slug), cleanEmail, {
+        confirmTokenHash: confirmToken.tokenHash,
+        confirmExpiresAt: expiresAt,
+        unsubscribeTokenHash: unsubToken.tokenHash,
+      });
+
+      if (subResult.outcome === 'already_active') {
+        res.status(200).json({
+          subscribed: true,
+          pendingConfirmation: false,
+          alreadySubscribed: true,
+          emailSent: false,
+          deliveryStatus: 'already_active',
+          message: 'This email address is already confirmed and subscribed to updates for this status page.',
+        });
+        return;
+      }
+
+      const baseUrl =
+        options.publicBaseUrl ||
+        resolvePublicAppBaseUrl(`${req.protocol}://${req.get('host') || 'localhost:3000'}`);
+
+      const delivery = await sendSubscriberConfirmationEmail(
+        {
+          statusPageId: subResult.statusPageId,
+          statusPageSlug: subResult.statusPageSlug,
+          statusPageTitle: subResult.statusPageTitle,
+          subscriberId: subResult.subscriberId,
+          email: cleanEmail,
+          rawConfirmToken: confirmToken.rawToken,
+          rawUnsubscribeToken: unsubToken.rawToken,
+          baseUrl,
+        },
+        store,
+        options.emailOptions,
+      );
+
+      if (delivery.status === 'failed') {
+        res.status(502).json({
+          error: 'Unable to send confirmation email right now. Please try again shortly.',
+          pendingConfirmation: true,
+          emailSent: false,
+          deliveryStatus: 'failed',
+        });
+        return;
+      }
+
+      if (delivery.status === 'skipped') {
+        res.status(201).json({
+          subscribed: false,
+          pendingConfirmation: true,
+          alreadySubscribed: false,
+          emailSent: false,
+          deliveryStatus: 'skipped',
+          message:
+            'Subscription saved as pending confirmation, but email delivery is not configured on the server so confirmation could not be emailed.',
+        });
+        return;
+      }
+
+      res.status(201).json({
+        subscribed: false,
+        pendingConfirmation: true,
+        alreadySubscribed: false,
+        emailSent: true,
+        deliveryStatus: 'sent',
+        message: 'Confirmation email sent. Please check your inbox within 24 hours to activate incident notifications.',
+      });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Subscription failed.';
       res.status(message.includes('not found') ? 404 : 500).json({ error: message });
     }
   });
+
+  const handleConfirmSubscriber = async (req: Request, res: Response) => {
+    try {
+      const rawToken =
+        typeof req.query.token === 'string'
+          ? req.query.token
+          : typeof (req.body as { token?: unknown } | undefined)?.token === 'string'
+            ? String((req.body as { token?: string }).token)
+            : '';
+      const cleanToken = rawToken.trim();
+      if (!cleanToken || cleanToken.length > 128 || !/^[a-z0-9_-]+$/i.test(cleanToken)) {
+        res.status(400).json({ confirmed: false, error: 'Invalid confirmation token.' });
+        return;
+      }
+
+      const result = await store.confirmStatusPageSubscriber(hashSubscriberToken(cleanToken));
+      if (!result.ok) {
+        if (result.reason === 'expired_token') {
+          res.status(410).json({
+            confirmed: false,
+            error: 'This confirmation link has expired. Please re-subscribe on the status page for a fresh link.',
+            statusPageSlug: result.statusPageSlug,
+            statusPageTitle: result.statusPageTitle,
+          });
+          return;
+        }
+        if (result.reason === 'page_unavailable') {
+          res.status(404).json({ confirmed: false, error: 'Status page not found or unpublished.' });
+          return;
+        }
+        res.status(400).json({ confirmed: false, error: 'Invalid or already used confirmation token.' });
+        return;
+      }
+
+      res.json({
+        confirmed: true,
+        alreadyConfirmed: Boolean(result.alreadyDone),
+        statusPageSlug: result.statusPageSlug,
+        statusPageTitle: result.statusPageTitle,
+        message: result.alreadyDone
+          ? 'Your subscription is already confirmed.'
+          : 'Email confirmed! You will now receive outage and recovery updates for this status page.',
+      });
+    } catch (err) {
+      res.status(500).json({ confirmed: false, error: err instanceof Error ? err.message : 'Confirmation failed.' });
+    }
+  };
+
+  app.get('/api/public/subscribers/confirm', requireDatabase, publicTokenLimiter, handleConfirmSubscriber);
+  app.post('/api/public/subscribers/confirm', requireDatabase, publicTokenLimiter, handleConfirmSubscriber);
+
+  const handleUnsubscribeSubscriber = async (req: Request, res: Response) => {
+    try {
+      const rawToken =
+        typeof req.query.token === 'string'
+          ? req.query.token
+          : typeof (req.body as { token?: unknown } | undefined)?.token === 'string'
+            ? String((req.body as { token?: string }).token)
+            : '';
+      const cleanToken = rawToken.trim();
+      if (!cleanToken || cleanToken.length > 128 || !/^[a-z0-9_-]+$/i.test(cleanToken)) {
+        res.status(400).json({ unsubscribed: false, error: 'Invalid unsubscribe token.' });
+        return;
+      }
+
+      const result = await store.unsubscribeStatusPageSubscriber(hashSubscriberToken(cleanToken));
+      if (!result.ok) {
+        res.status(404).json({ unsubscribed: false, error: 'Invalid or unknown unsubscribe link.' });
+        return;
+      }
+
+      res.json({
+        unsubscribed: true,
+        alreadyUnsubscribed: Boolean(result.alreadyDone),
+        statusPageSlug: result.statusPageSlug,
+        statusPageTitle: result.statusPageTitle,
+        message: result.alreadyDone
+          ? 'You are already unsubscribed from status updates for this page.'
+          : 'You have been unsubscribed and will no longer receive incident emails for this status page.',
+      });
+    } catch (err) {
+      res.status(500).json({ unsubscribed: false, error: err instanceof Error ? err.message : 'Unsubscribe failed.' });
+    }
+  };
+
+  app.get('/api/public/subscribers/unsubscribe', requireDatabase, publicTokenLimiter, handleUnsubscribeSubscriber);
+  app.post('/api/public/subscribers/unsubscribe', requireDatabase, publicTokenLimiter, handleUnsubscribeSubscriber);
 
   // --- Audit Logs & Retention ---
   app.get('/api/audit-logs', requireAuth, requireDatabase, async (req: AuthenticatedRequest, res: Response) => {
@@ -823,6 +1109,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         forceAll,
         allowLoopbackInTest: Boolean(options.allowLoopbackInTest),
         store,
+        dispatchOptions: dispatchOpts,
       });
       res.json({ ok: true, summary });
     } catch (err) {
@@ -837,6 +1124,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to list scheduler runs.' });
     }
+  });
+
+  app.use('/api', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
   });
 
   return app;

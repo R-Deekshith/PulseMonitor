@@ -21,6 +21,7 @@ import { SettingsView } from './components/SettingsView.tsx';
 import { StatusPagesView } from './components/StatusPagesView.tsx';
 import {
   addIncidentEvent,
+  confirmSubscriberToken,
   createAlertChannel,
   createMonitor,
   deleteAlertChannel,
@@ -41,6 +42,7 @@ import {
   setMonitorPaused,
   testAlertChannel,
   toggleAlertChannel,
+  unsubscribeSubscriberToken,
   updateMonitor,
   updateMyDisplayName,
 } from './lib/apiClient.ts';
@@ -85,8 +87,110 @@ function getInitialPublicSlug(): string | null {
   return match ? match[1].toLowerCase() : null;
 }
 
+function getInitialSubscriberTokens(): { confirmToken: string | null; unsubscribeToken: string | null } {
+  const params = new URLSearchParams(window.location.search);
+  const confirmToken = params.get('confirm');
+  const unsubscribeToken = params.get('unsubscribe');
+  return {
+    confirmToken: confirmToken && /^[a-z0-9_-]{8,128}$/i.test(confirmToken) ? confirmToken : null,
+    unsubscribeToken: unsubscribeToken && /^[a-z0-9_-]{8,128}$/i.test(unsubscribeToken) ? unsubscribeToken : null,
+  };
+}
+
+function StandaloneSubscriberTokenView({
+  confirmToken,
+  unsubscribeToken,
+  onOpenStatusSlug,
+  onExit,
+}: {
+  confirmToken: string | null;
+  unsubscribeToken: string | null;
+  onOpenStatusSlug: (slug: string) => void;
+  onExit: () => void;
+}) {
+  const [state, setState] = useState<{
+    status: 'loading' | 'success' | 'error';
+    message: string;
+    slug?: string;
+    title?: string;
+  }>({
+    status: 'loading',
+    message: confirmToken ? 'Confirming your subscription...' : 'Processing unsubscribe request...',
+  });
+
+  useEffect(() => {
+    let active = true;
+    const run = async () => {
+      try {
+        if (confirmToken) {
+          const res = await confirmSubscriberToken(confirmToken);
+          if (!active) return;
+          setState({ status: 'success', message: res.message, slug: res.statusPageSlug, title: res.statusPageTitle });
+        } else if (unsubscribeToken) {
+          const res = await unsubscribeSubscriberToken(unsubscribeToken);
+          if (!active) return;
+          setState({ status: 'success', message: res.message, slug: res.statusPageSlug, title: res.statusPageTitle });
+        }
+      } catch (err) {
+        if (!active) return;
+        setState({
+          status: 'error',
+          message: err instanceof Error ? err.message : 'Unable to process subscriber token.',
+        });
+      }
+    };
+    void run();
+    return () => {
+      active = false;
+    };
+  }, [confirmToken, unsubscribeToken]);
+
+  return (
+    <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+      <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-8 text-center space-y-4">
+        <h1 className="font-display text-lg font-bold text-slate-900">
+          {state.title || 'StatusPulse Subscription'}
+        </h1>
+        <p
+          className={`text-sm ${
+            state.status === 'error'
+              ? 'text-red-700'
+              : state.status === 'success'
+                ? 'text-emerald-700'
+                : 'text-slate-600'
+          }`}
+        >
+          {state.message}
+        </p>
+        <div className="flex items-center justify-center gap-3 pt-2">
+          {state.slug && (
+            <button
+              type="button"
+              onClick={() => onOpenStatusSlug(state.slug!)}
+              className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 cursor-pointer"
+            >
+              View Status Page
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onExit}
+            className="px-4 py-2 text-xs font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+          >
+            Back to Home
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function StatusPulseApp() {
   const [publicSlug, setPublicSlug] = useState<string | null>(() => getInitialPublicSlug());
+  const [subscriberTokens, setSubscriberTokens] = useState<{
+    confirmToken: string | null;
+    unsubscribeToken: string | null;
+  }>(() => getInitialSubscriberTokens());
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authScreenMode, setAuthScreenMode] = useState<'none' | 'signin' | 'signup'>('none');
@@ -218,17 +322,48 @@ function StatusPulseApp() {
 
   const openPublicSlug = (slug: string) => {
     window.history.pushState({}, '', `/?status=${encodeURIComponent(slug)}`);
+    setSubscriberTokens({ confirmToken: null, unsubscribeToken: null });
     setPublicSlug(slug);
   };
 
   const exitPublicPage = () => {
     window.history.pushState({}, '', '/');
+    setSubscriberTokens({ confirmToken: null, unsubscribeToken: null });
     setPublicSlug(null);
+  };
+
+  const clearSubscriberActionFromUrl = () => {
+    if (publicSlug) {
+      window.history.replaceState({}, '', `/?status=${encodeURIComponent(publicSlug)}`);
+    } else {
+      window.history.replaceState({}, '', '/');
+    }
+    setSubscriberTokens({ confirmToken: null, unsubscribeToken: null });
   };
 
   // Render standalone public status page when ?status=slug or /status/slug
   if (publicSlug) {
-    return <PublicStatusPageView slug={publicSlug} onExitPublic={exitPublicPage} />;
+    return (
+      <PublicStatusPageView
+        slug={publicSlug}
+        confirmToken={subscriberTokens.confirmToken}
+        unsubscribeToken={subscriberTokens.unsubscribeToken}
+        onClearSubscriberAction={clearSubscriberActionFromUrl}
+        onExitPublic={exitPublicPage}
+      />
+    );
+  }
+
+  // Render standalone subscriber confirm/unsubscribe view when ?confirm= or ?unsubscribe= is visited without ?status=
+  if (subscriberTokens.confirmToken || subscriberTokens.unsubscribeToken) {
+    return (
+      <StandaloneSubscriberTokenView
+        confirmToken={subscriberTokens.confirmToken}
+        unsubscribeToken={subscriberTokens.unsubscribeToken}
+        onOpenStatusSlug={openPublicSlug}
+        onExit={exitPublicPage}
+      />
+    );
   }
 
   if (!authReady) {

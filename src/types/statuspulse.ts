@@ -131,7 +131,6 @@ export interface PublicIncidentSummary {
 
 export interface PublicStatusPageSnapshot {
   slug: string;
-  ownerId: string;
   title: string;
   description: string;
   isPublished: boolean;
@@ -139,6 +138,26 @@ export interface PublicStatusPageSnapshot {
   monitors: PublicMonitorSummary[];
   recentIncidents: PublicIncidentSummary[];
   updatedAt: Date | null;
+}
+
+export interface PublicSubscribeResponse {
+  subscribed: boolean;
+  pendingConfirmation: boolean;
+  alreadySubscribed: boolean;
+  emailSent: boolean;
+  deliveryStatus: 'sent' | 'failed' | 'skipped' | 'already_active';
+  message: string;
+}
+
+export interface SubscriberActionResponse {
+  confirmed?: boolean;
+  alreadyConfirmed?: boolean;
+  unsubscribed?: boolean;
+  alreadyUnsubscribed?: boolean;
+  statusPageSlug?: string;
+  statusPageTitle?: string;
+  message?: string;
+  error?: string;
 }
 
 export interface AuditLogEntry {

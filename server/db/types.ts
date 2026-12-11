@@ -115,7 +115,6 @@ export interface StatusPageRecord {
 
 export interface PublicStatusPageSnapshotRecord {
   slug: string;
-  ownerId: string;
   title: string;
   description: string;
   isPublished: boolean;
@@ -138,6 +137,50 @@ export interface PublicStatusPageSnapshotRecord {
     durationSeconds: number | null;
   }>;
   updatedAt: string;
+}
+
+export type SubscriberStatus = 'pending' | 'active' | 'unsubscribed';
+
+export interface SubscriberSubscribeInput {
+  confirmTokenHash: string;
+  confirmExpiresAt: string;
+  unsubscribeTokenHash: string;
+}
+
+export interface SubscriberSubscribeResult {
+  outcome: 'created_pending' | 'reissued_pending' | 'already_active';
+  statusPageId: string;
+  statusPageSlug: string;
+  statusPageTitle: string;
+  subscriberId: string;
+}
+
+export interface SubscriberActionResult {
+  ok: boolean;
+  reason?: 'invalid_token' | 'expired_token' | 'page_unavailable';
+  alreadyDone?: boolean;
+  statusPageSlug?: string;
+  statusPageTitle?: string;
+}
+
+export interface PublishedSubscriberTarget {
+  subscriberId: string;
+  email: string;
+  statusPageId: string;
+  statusPageSlug: string;
+  statusPageTitle: string;
+}
+
+export interface SubscriberDeliveryRecord {
+  id: string;
+  statusPageId: string;
+  subscriberId: string;
+  incidentId: string | null;
+  eventType: 'confirm' | 'down' | 'recovery';
+  status: 'sent' | 'failed' | 'skipped';
+  attempts: number;
+  errorMessage: string | null;
+  sentAt: string;
 }
 
 export interface AuditLogRecord {
@@ -262,7 +305,30 @@ export interface StatusPulseStore {
   ): Promise<StatusPageRecord>;
   deleteStatusPage(uid: string, pageId: string): Promise<boolean>;
   getPublicStatusPage(slug: string): Promise<PublicStatusPageSnapshotRecord | null>;
-  subscribeToStatusPage(slug: string, email: string): Promise<{ subscribed: boolean }>;
+
+  subscribeToStatusPage(
+    slug: string,
+    email: string,
+    tokens: SubscriberSubscribeInput,
+  ): Promise<SubscriberSubscribeResult>;
+  confirmStatusPageSubscriber(tokenHash: string): Promise<SubscriberActionResult>;
+  unsubscribeStatusPageSubscriber(tokenHash: string): Promise<SubscriberActionResult>;
+  listPublishedSubscriberTargetsForMonitor(
+    monitorId: string,
+    incidentId: string | null,
+    eventType: 'down' | 'recovery',
+  ): Promise<PublishedSubscriberTarget[]>;
+  recordSubscriberNotificationDelivery(delivery: {
+    statusPageId: string;
+    subscriberId: string;
+    incidentId: string | null;
+    eventType: 'confirm' | 'down' | 'recovery';
+    status: 'sent' | 'failed' | 'skipped';
+    attempts: number;
+    errorMessage?: string;
+    unsubscribeTokenHash?: string;
+  }): Promise<SubscriberDeliveryRecord>;
+  listSubscriberNotificationDeliveries(statusPageId: string): Promise<SubscriberDeliveryRecord[]>;
 
   logAuditEvent(uid: string, action: string, resourceType: string, resourceId: string | null, summary: string): Promise<void>;
   listAuditLogs(uid: string): Promise<AuditLogRecord[]>;

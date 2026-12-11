@@ -1,8 +1,11 @@
-import http from 'node:http';
-import https from 'node:https';
 import { performance } from 'node:perf_hooks';
 import { getAppConfig } from './config.ts';
-import { SsrfValidationError, validateMonitorUrl, type ValidateUrlOptions } from './ssrf.ts';
+import {
+  executePinnedHttpRequest,
+  SsrfValidationError,
+  validateMonitorUrl,
+  type ValidateUrlOptions,
+} from './ssrf.ts';
 
 export type MonitorStatus = 'operational' | 'degraded' | 'down' | 'paused' | 'pending';
 
@@ -105,74 +108,6 @@ function classifyNetworkError(err: unknown): { category: ErrorCategory; message:
   return { category: 'connection_error', message: msg.slice(0, 250) };
 }
 
-function performSinglePinnedRequest(
-  targetUrl: URL,
-  resolvedIp: string,
-  family: 4 | 6,
-  method: 'GET' | 'HEAD' | 'POST',
-  headers: Record<string, string>,
-  timeoutMs: number,
-  maxResponseBytes: number,
-): Promise<{ statusCode: number; location?: string }> {
-  return new Promise((resolve, reject) => {
-    const isHttps = targetUrl.protocol === 'https:';
-    const transport = isHttps ? https : http;
-
-    const reqOptions: https.RequestOptions = {
-      protocol: targetUrl.protocol,
-      hostname: targetUrl.hostname,
-      port: targetUrl.port || (isHttps ? 443 : 80),
-      path: `${targetUrl.pathname}${targetUrl.search}`,
-      method,
-      headers: {
-        'User-Agent': 'StatusPulse-Monitor/1.0 (+https://statuspulse.dev)',
-        Accept: '*/*',
-        ...headers,
-        Host: targetUrl.host,
-      },
-      // Pin the already-validated IP to prevent DNS rebinding
-      lookup: (_hostname, _opts, cb) => {
-        cb(null, resolvedIp, family);
-      },
-      servername: isHttps ? targetUrl.hostname : undefined,
-      timeout: timeoutMs,
-    };
-
-    const req = transport.request(reqOptions, (res) => {
-      let bytesRead = 0;
-      const statusCode = res.statusCode ?? 0;
-      const locationHeader = res.headers.location;
-      const location = Array.isArray(locationHeader) ? locationHeader[0] : locationHeader;
-
-      res.on('data', (chunk: Buffer) => {
-        bytesRead += chunk.length;
-        if (bytesRead > maxResponseBytes) {
-          res.destroy();
-          req.destroy(Object.assign(new Error('Response exceeded maximum size limit.'), { code: 'RESPONSE_TOO_LARGE' }));
-        }
-      });
-
-      res.on('end', () => {
-        resolve({ statusCode, location });
-      });
-
-      res.on('error', (err) => {
-        reject(err);
-      });
-    });
-
-    req.on('timeout', () => {
-      req.destroy(Object.assign(new Error('REQUEST_TIMEOUT'), { code: 'ERR_TIMEOUT' }));
-    });
-
-    req.on('error', (err) => {
-      reject(err);
-    });
-
-    req.end();
-  });
-}
-
 export async function executeHttpCheck(
   input: CheckRequest,
   options: ValidateUrlOptions = {},
@@ -195,15 +130,18 @@ export async function executeHttpCheck(
 
     while (true) {
       const target = await validateMonitorUrl(currentUrl, options);
-      const { statusCode, location } = await performSinglePinnedRequest(
-        target.url,
-        target.resolvedIp,
-        target.family,
+      const { statusCode, location } = await executePinnedHttpRequest({
+        targetUrl: target.url,
+        resolvedIp: target.resolvedIp,
+        family: target.family,
         method,
-        headers,
+        headers: {
+          'User-Agent': 'StatusPulse-Monitor/1.0 (+https://statuspulse.dev)',
+          ...headers,
+        },
         timeoutMs,
-        config.maxResponseBytes,
-      );
+        maxResponseBytes: config.maxResponseBytes,
+      });
 
       // Handle redirects manually so each redirect hop is re-validated against SSRF
       if ([301, 302, 303, 307, 308].includes(statusCode) && location && !expectedCodes.includes(statusCode)) {

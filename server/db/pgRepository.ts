@@ -16,9 +16,14 @@ import type {
   MonitorType,
   NotificationDeliveryRecord,
   PublicStatusPageSnapshotRecord,
+  PublishedSubscriberTarget,
   SchedulerRunRecord,
   StatusPageRecord,
   StatusPulseStore,
+  SubscriberActionResult,
+  SubscriberDeliveryRecord,
+  SubscriberSubscribeInput,
+  SubscriberSubscribeResult,
   UpdateMonitorInput,
   UserProfileRecord,
 } from './types.ts';
@@ -1094,7 +1099,6 @@ export class PgStatusPulseStore implements StatusPulseStore {
 
     return {
       slug: String(page.slug),
-      ownerId: String(page.owner_uid),
       title: String(page.title),
       description: String(page.description || ''),
       isPublished: Boolean(page.is_published),
@@ -1114,26 +1118,353 @@ export class PgStatusPulseStore implements StatusPulseStore {
     };
   }
 
-  public async subscribeToStatusPage(slug: string, email: string): Promise<{ subscribed: boolean }> {
+  public async subscribeToStatusPage(
+    slug: string,
+    email: string,
+    tokens: SubscriberSubscribeInput,
+  ): Promise<SubscriberSubscribeResult> {
     const cleanSlug = slug.trim().toLowerCase();
     const cleanEmail = email.trim().toLowerCase().slice(0, 254);
     const pool = this.requirePool();
 
-    const pageRes = await pool.query<{ id: string }>(
-      'SELECT id FROM status_pages WHERE slug = $1 AND is_published = TRUE',
-      [cleanSlug],
+    return withTransaction(pool, async (client) => {
+      const pageRes = await client.query<{ id: string; slug: string; title: string }>(
+        'SELECT id, slug, title FROM status_pages WHERE slug = $1 AND is_published = TRUE',
+        [cleanSlug],
+      );
+      if (pageRes.rows.length === 0) {
+        throw new Error('Status page not found or unpublished.');
+      }
+      const page = pageRes.rows[0];
+
+      const existingRes = await client.query<{ id: string; status: string; confirmed_at: unknown; unsubscribed_at: unknown }>(
+        `SELECT id, status, confirmed_at, unsubscribed_at
+         FROM subscribers
+         WHERE status_page_id = $1 AND email = $2
+         FOR UPDATE`,
+        [page.id, cleanEmail],
+      );
+
+      if (existingRes.rows.length > 0) {
+        const sub = existingRes.rows[0];
+        if (sub.status === 'active' && sub.confirmed_at && !sub.unsubscribed_at) {
+          return {
+            outcome: 'already_active',
+            statusPageId: String(page.id),
+            statusPageSlug: String(page.slug),
+            statusPageTitle: String(page.title),
+            subscriberId: String(sub.id),
+          };
+        }
+
+        await client.query(
+          `UPDATE subscribers
+           SET status = 'pending',
+               confirm_token_hash = $2,
+               confirm_token_expires_at = $3::timestamptz,
+               confirmed_at = NULL,
+               unsubscribe_token_hash = $4,
+               unsubscribed_at = NULL,
+               updated_at = NOW()
+           WHERE id = $1`,
+          [sub.id, tokens.confirmTokenHash, tokens.confirmExpiresAt, tokens.unsubscribeTokenHash],
+        );
+
+        return {
+          outcome: 'reissued_pending',
+          statusPageId: String(page.id),
+          statusPageSlug: String(page.slug),
+          statusPageTitle: String(page.title),
+          subscriberId: String(sub.id),
+        };
+      }
+
+      const insRes = await client.query<{ id: string }>(
+        `INSERT INTO subscribers (
+           status_page_id, email, status, confirm_token_hash, confirm_token_expires_at, unsubscribe_token_hash
+         ) VALUES ($1, $2, 'pending', $3, $4::timestamptz, $5)
+         RETURNING id`,
+        [page.id, cleanEmail, tokens.confirmTokenHash, tokens.confirmExpiresAt, tokens.unsubscribeTokenHash],
+      );
+
+      return {
+        outcome: 'created_pending',
+        statusPageId: String(page.id),
+        statusPageSlug: String(page.slug),
+        statusPageTitle: String(page.title),
+        subscriberId: String(insRes.rows[0].id),
+      };
+    });
+  }
+
+  public async confirmStatusPageSubscriber(tokenHash: string): Promise<SubscriberActionResult> {
+    if (!tokenHash) return { ok: false, reason: 'invalid_token' };
+    const pool = this.requirePool();
+
+    const lookup = await pool.query<{
+      id: string;
+      status: string;
+      confirm_token_expires_at: unknown;
+      slug: string;
+      title: string;
+      is_published: boolean;
+    }>(
+      `SELECT s.id, s.status, s.confirm_token_expires_at, sp.slug, sp.title, sp.is_published
+       FROM subscribers s
+       JOIN status_pages sp ON sp.id = s.status_page_id
+       WHERE s.confirm_token_hash = $1
+       LIMIT 1`,
+      [tokenHash],
     );
-    if (pageRes.rows.length === 0) {
-      throw new Error('Status page not found or unpublished.');
+
+    if (lookup.rows.length === 0) {
+      return { ok: false, reason: 'invalid_token' };
+    }
+
+    const row = lookup.rows[0];
+    if (!row.is_published) {
+      return { ok: false, reason: 'page_unavailable' };
+    }
+
+    const expiresAtMs = row.confirm_token_expires_at ? new Date(String(row.confirm_token_expires_at)).getTime() : 0;
+    if (!expiresAtMs || expiresAtMs <= Date.now()) {
+      return {
+        ok: false,
+        reason: 'expired_token',
+        statusPageSlug: String(row.slug),
+        statusPageTitle: String(row.title),
+      };
+    }
+
+    if (row.status === 'active') {
+      return {
+        ok: true,
+        alreadyDone: true,
+        statusPageSlug: String(row.slug),
+        statusPageTitle: String(row.title),
+      };
     }
 
     await pool.query(
-      `INSERT INTO subscribers (status_page_id, email)
-       VALUES ($1, $2)
-       ON CONFLICT (status_page_id, email) DO NOTHING`,
-      [pageRes.rows[0].id, cleanEmail],
+      `UPDATE subscribers
+       SET status = 'active',
+           confirmed_at = COALESCE(confirmed_at, NOW()),
+           unsubscribed_at = NULL,
+           confirm_token_hash = NULL,
+           confirm_token_expires_at = NULL,
+           updated_at = NOW()
+       WHERE id = $1`,
+      [row.id],
     );
-    return { subscribed: true };
+
+    return {
+      ok: true,
+      alreadyDone: false,
+      statusPageSlug: String(row.slug),
+      statusPageTitle: String(row.title),
+    };
+  }
+
+  public async unsubscribeStatusPageSubscriber(tokenHash: string): Promise<SubscriberActionResult> {
+    if (!tokenHash) return { ok: false, reason: 'invalid_token' };
+    const pool = this.requirePool();
+
+    const lookup = await pool.query<{
+      id: string;
+      status: string;
+      slug: string;
+      title: string;
+    }>(
+      `SELECT s.id, s.status, sp.slug, sp.title
+       FROM subscribers s
+       JOIN status_pages sp ON sp.id = s.status_page_id
+       WHERE s.unsubscribe_token_hash = $1
+          OR EXISTS (
+            SELECT 1
+            FROM subscriber_notification_deliveries snd
+            WHERE snd.subscriber_id = s.id AND snd.unsubscribe_token_hash = $1
+          )
+       LIMIT 1`,
+      [tokenHash],
+    );
+
+    if (lookup.rows.length === 0) {
+      return { ok: false, reason: 'invalid_token' };
+    }
+
+    const row = lookup.rows[0];
+    if (row.status === 'unsubscribed') {
+      return {
+        ok: true,
+        alreadyDone: true,
+        statusPageSlug: String(row.slug),
+        statusPageTitle: String(row.title),
+      };
+    }
+
+    await pool.query(
+      `UPDATE subscribers
+       SET status = 'unsubscribed',
+           unsubscribed_at = NOW(),
+           confirm_token_hash = NULL,
+           confirm_token_expires_at = NULL,
+           updated_at = NOW()
+       WHERE id = $1`,
+      [row.id],
+    );
+
+    return {
+      ok: true,
+      alreadyDone: false,
+      statusPageSlug: String(row.slug),
+      statusPageTitle: String(row.title),
+    };
+  }
+
+  public async listPublishedSubscriberTargetsForMonitor(
+    monitorId: string,
+    incidentId: string | null,
+    eventType: 'down' | 'recovery',
+  ): Promise<PublishedSubscriberTarget[]> {
+    if (!isValidUuid(monitorId)) return [];
+    const pool = this.requirePool();
+    const safeIncidentId = incidentId && isValidUuid(incidentId) ? incidentId : null;
+
+    const res = await pool.query<{
+      subscriber_id: string;
+      email: string;
+      status_page_id: string;
+      status_page_slug: string;
+      status_page_title: string;
+    }>(
+      `SELECT
+         s.id AS subscriber_id,
+         s.email AS email,
+         sp.id AS status_page_id,
+         sp.slug AS status_page_slug,
+         sp.title AS status_page_title
+       FROM status_page_monitors spm
+       JOIN status_pages sp ON sp.id = spm.status_page_id
+       JOIN subscribers s ON s.status_page_id = sp.id
+       WHERE spm.monitor_id = $1
+         AND sp.is_published = TRUE
+         AND s.status = 'active'
+         AND s.confirmed_at IS NOT NULL
+         AND s.unsubscribed_at IS NULL
+         AND (
+           $2::uuid IS NULL
+           OR NOT EXISTS (
+             SELECT 1
+             FROM subscriber_notification_deliveries snd
+             WHERE snd.subscriber_id = s.id
+               AND snd.incident_id = $2::uuid
+               AND snd.event_type = $3
+               AND snd.status = 'sent'
+           )
+         )
+       ORDER BY sp.created_at ASC, s.created_at ASC`,
+      [monitorId, safeIncidentId, eventType],
+    );
+
+    return res.rows.map((row) => ({
+      subscriberId: String(row.subscriber_id),
+      email: String(row.email),
+      statusPageId: String(row.status_page_id),
+      statusPageSlug: String(row.status_page_slug),
+      statusPageTitle: String(row.status_page_title),
+    }));
+  }
+
+  public async recordSubscriberNotificationDelivery(delivery: {
+    statusPageId: string;
+    subscriberId: string;
+    incidentId: string | null;
+    eventType: 'confirm' | 'down' | 'recovery';
+    status: 'sent' | 'failed' | 'skipped';
+    attempts: number;
+    errorMessage?: string;
+    unsubscribeTokenHash?: string;
+  }): Promise<SubscriberDeliveryRecord> {
+    const pool = this.requirePool();
+    const safeIncidentId = delivery.incidentId && isValidUuid(delivery.incidentId) ? delivery.incidentId : null;
+    const res = await pool.query(
+      `INSERT INTO subscriber_notification_deliveries (
+         status_page_id, subscriber_id, incident_id, event_type, status, attempts, error_message, unsubscribe_token_hash
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       ON CONFLICT (subscriber_id, incident_id, event_type)
+       WHERE incident_id IS NOT NULL AND status = 'sent'
+       DO NOTHING
+       RETURNING id, status_page_id, subscriber_id, incident_id, event_type, status, attempts, error_message, sent_at`,
+      [
+        delivery.statusPageId,
+        delivery.subscriberId,
+        safeIncidentId,
+        delivery.eventType,
+        delivery.status,
+        Math.max(0, Math.round(delivery.attempts)),
+        delivery.errorMessage ? delivery.errorMessage.slice(0, 300) : null,
+        delivery.unsubscribeTokenHash || null,
+      ],
+    );
+
+    if (res.rows.length > 0) {
+      const row = res.rows[0];
+      return {
+        id: String(row.id),
+        statusPageId: String(row.status_page_id),
+        subscriberId: String(row.subscriber_id),
+        incidentId: row.incident_id ? String(row.incident_id) : null,
+        eventType: row.event_type as 'confirm' | 'down' | 'recovery',
+        status: row.status as 'sent' | 'failed' | 'skipped',
+        attempts: Number(row.attempts),
+        errorMessage: row.error_message ? String(row.error_message) : null,
+        sentAt: toIso(row.sent_at),
+      };
+    }
+
+    const existing = await pool.query(
+      `SELECT id, status_page_id, subscriber_id, incident_id, event_type, status, attempts, error_message, sent_at
+       FROM subscriber_notification_deliveries
+       WHERE subscriber_id = $1 AND incident_id = $2 AND event_type = $3 AND status = 'sent'
+       LIMIT 1`,
+      [delivery.subscriberId, safeIncidentId, delivery.eventType],
+    );
+    const row = existing.rows[0];
+    return {
+      id: row ? String(row.id) : 'dedup',
+      statusPageId: delivery.statusPageId,
+      subscriberId: delivery.subscriberId,
+      incidentId: safeIncidentId,
+      eventType: delivery.eventType,
+      status: row ? (row.status as 'sent' | 'failed' | 'skipped') : delivery.status,
+      attempts: row ? Number(row.attempts) : delivery.attempts,
+      errorMessage: row?.error_message ? String(row.error_message) : null,
+      sentAt: row ? toIso(row.sent_at) : new Date().toISOString(),
+    };
+  }
+
+  public async listSubscriberNotificationDeliveries(statusPageId: string): Promise<SubscriberDeliveryRecord[]> {
+    if (!isValidUuid(statusPageId)) return [];
+    const pool = this.requirePool();
+    const res = await pool.query(
+      `SELECT id, status_page_id, subscriber_id, incident_id, event_type, status, attempts, error_message, sent_at
+       FROM subscriber_notification_deliveries
+       WHERE status_page_id = $1
+       ORDER BY sent_at DESC
+       LIMIT 100`,
+      [statusPageId],
+    );
+    return res.rows.map((row) => ({
+      id: String(row.id),
+      statusPageId: String(row.status_page_id),
+      subscriberId: String(row.subscriber_id),
+      incidentId: row.incident_id ? String(row.incident_id) : null,
+      eventType: row.event_type as 'confirm' | 'down' | 'recovery',
+      status: row.status as 'sent' | 'failed' | 'skipped',
+      attempts: Number(row.attempts),
+      errorMessage: row.error_message ? String(row.error_message) : null,
+      sentAt: toIso(row.sent_at),
+    }));
   }
 
   public async logAuditEvent(

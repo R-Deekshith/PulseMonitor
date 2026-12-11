@@ -377,3 +377,405 @@ test('End-to-end API, multi-tenant isolation, persistent scheduler, incident lif
     ]);
   }
 });
+
+test('Public subscriber lifecycle, confirmation expiry, outage/recovery emails, deduplication, and unsubscribe', async () => {
+  let healthy = true;
+  const sentEmails: Array<{ to: string; subject: string; html: string; text: string }> = [];
+
+  const targetServer = http.createServer((_req, res) => {
+    res.writeHead(healthy ? 200 : 503);
+    res.end(healthy ? 'ok' : 'down');
+  });
+  await new Promise<void>((resolve) => targetServer.listen(0, '127.0.0.1', resolve));
+  const targetPort = await listenAsync(targetServer);
+  const targetUrl = `http://127.0.0.1:${targetPort}/secret-health-path`;
+
+  const prevKey = process.env['RESEND_API_KEY'];
+  const prevFrom = process.env['EMAIL_FROM'];
+  process.env['RESEND_API_KEY'] = 're_test_subscriber_key';
+  process.env['EMAIL_FROM'] = 'StatusPulse <alerts@statuspulse.test>';
+
+  const store = new MemoryStatusPulseStore();
+  const mockEmailFetch: typeof fetch = async (_input, init) => {
+    const parsed = JSON.parse(String(init?.body || '{}')) as {
+      to: string[];
+      subject: string;
+      html: string;
+      text: string;
+    };
+    sentEmails.push({
+      to: parsed.to[0],
+      subject: parsed.subject,
+      html: parsed.html,
+      text: parsed.text,
+    });
+    return new Response(JSON.stringify({ id: `em_${sentEmails.length}` }), { status: 200 });
+  };
+
+  const app = createApiApp({
+    store,
+    authMiddleware: (req, _res, next) => {
+      const uid = String(req.headers['x-test-uid'] || 'owner_one');
+      req.user = { uid, email: `${uid}@statuspulse.test`, name: uid, email_verified: true } as never;
+      next();
+    },
+    allowLoopbackInTest: true,
+    schedulerSecretOverride: 'sub-cron-secret',
+    publicBaseUrl: 'https://status.example.test',
+    emailOptions: { fetchImpl: mockEmailFetch },
+  });
+
+  const server = app.listen(0, '127.0.0.1');
+  const apiPort = await listenAsync(server);
+  const baseUrl = `http://127.0.0.1:${apiPort}`;
+
+  try {
+    // Provision monitor + published status page
+    const monRes = await fetch(`${baseUrl}/api/monitors`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-uid': 'owner_one' },
+      body: JSON.stringify({
+        name: 'Checkout Service',
+        url: targetUrl,
+        type: 'api',
+        method: 'GET',
+        expectedStatusCodes: [200],
+        failureThreshold: 1,
+        recoveryThreshold: 1,
+      }),
+    });
+    assert.equal(monRes.status, 201);
+    const { monitor } = (await monRes.json()) as { monitor: { id: string } };
+
+    const spRes = await fetch(`${baseUrl}/api/status-pages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-uid': 'owner_one' },
+      body: JSON.stringify({
+        slug: 'my-cloud',
+        title: 'My Cloud',
+        description: 'Public health',
+        monitorIds: [monitor.id],
+        isPublished: true,
+      }),
+    });
+    assert.equal(spRes.status, 201);
+    const { page } = (await spRes.json()) as { page: { id: string } };
+
+    // Public snapshot never leaks ownerId, subscriber emails, or monitor URL
+    const snapRes = await fetch(`${baseUrl}/api/public/status/my-cloud`);
+    assert.equal(snapRes.status, 200);
+    const snapBody = await snapRes.text();
+    assert.equal(snapBody.includes('ownerId'), false);
+    assert.equal(snapBody.includes('owner_one'), false);
+    assert.equal(snapBody.includes('secret-health-path'), false);
+
+    // Sign up Alice & Bob (both start pending confirmation)
+    const aliceSub = await fetch(`${baseUrl}/api/public/status/my-cloud/subscribers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'Alice@Example.com' }),
+    });
+    assert.equal(aliceSub.status, 201);
+    const aliceSubJson = (await aliceSub.json()) as {
+      pendingConfirmation: boolean;
+      emailSent: boolean;
+      deliveryStatus: string;
+    };
+    assert.equal(aliceSubJson.pendingConfirmation, true);
+    assert.equal(aliceSubJson.emailSent, true);
+    assert.equal(aliceSubJson.deliveryStatus, 'sent');
+
+    const bobSub = await fetch(`${baseUrl}/api/public/status/my-cloud/subscribers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'bob@example.com' }),
+    });
+    assert.equal(bobSub.status, 201);
+    assert.equal(sentEmails.length, 2);
+
+    // Verify stored token hashes (never raw tokens)
+    const aliceEmailBody = sentEmails[0].text;
+    const confirmMatch = aliceEmailBody.match(/confirm=([a-f0-9]+)/i);
+    assert.ok(confirmMatch && confirmMatch[1], 'Confirmation token missing from email');
+    const aliceRawConfirm = confirmMatch[1];
+    const aliceStored = Array.from(store.subscribers.values()).find((s) => s.email === 'alice@example.com');
+    assert.ok(aliceStored);
+    assert.equal(aliceStored.status, 'pending');
+    assert.notEqual(aliceStored.confirmTokenHash, aliceRawConfirm);
+    assert.equal(
+      aliceStored.confirmTokenHash,
+      crypto.createHash('sha256').update(aliceRawConfirm).digest('hex'),
+    );
+
+    // Outage BEFORE confirmation must send ZERO incident notifications to pending subscribers
+    healthy = false;
+    await fetch(`${baseUrl}/api/monitors/${monitor.id}/check`, {
+      method: 'POST',
+      headers: { 'x-test-uid': 'owner_one' },
+    });
+    healthy = true;
+    await fetch(`${baseUrl}/api/monitors/${monitor.id}/check`, {
+      method: 'POST',
+      headers: { 'x-test-uid': 'owner_one' },
+    });
+    assert.equal(sentEmails.length, 2, 'Pending subscribers must not receive outage or recovery emails');
+
+    // Invalid confirmation token rejected
+    const badConfirm = await fetch(`${baseUrl}/api/public/subscribers/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: 'invalid token with spaces!' }),
+    });
+    assert.equal(badConfirm.status, 400);
+
+    // Expired confirmation token for Bob returns 410
+    const bobStored = Array.from(store.subscribers.values()).find((s) => s.email === 'bob@example.com');
+    assert.ok(bobStored);
+    const bobRawConfirm = sentEmails[1].text.match(/confirm=([a-f0-9]+)/i)?.[1] || '';
+    bobStored.confirmTokenExpiresAt = new Date(Date.now() - 60_000).toISOString();
+    const expiredConfirm = await fetch(`${baseUrl}/api/public/subscribers/confirm?token=${bobRawConfirm}`);
+    assert.equal(expiredConfirm.status, 410);
+
+    // Confirm Alice with valid token -> becomes active
+    const aliceConfirm = await fetch(`${baseUrl}/api/public/subscribers/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: aliceRawConfirm }),
+    });
+    assert.equal(aliceConfirm.status, 200);
+    const aliceConfirmJson = (await aliceConfirm.json()) as { confirmed: boolean; statusPageSlug: string };
+    assert.equal(aliceConfirmJson.confirmed, true);
+    assert.equal(aliceConfirmJson.statusPageSlug, 'my-cloud');
+    const aliceAfterConfirm = store.subscribers.get(aliceStored.id);
+    assert.equal(aliceAfterConfirm?.status, 'active');
+    assert.equal(aliceAfterConfirm?.confirmTokenHash, null);
+
+    // Duplicate signup while active returns 200 without duplicating or sending email
+    const dupRes = await fetch(`${baseUrl}/api/public/status/my-cloud/subscribers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'alice@example.com' }),
+    });
+    assert.equal(dupRes.status, 200);
+    const dupJson = (await dupRes.json()) as { alreadySubscribed: boolean; emailSent: boolean };
+    assert.equal(dupJson.alreadySubscribed, true);
+    assert.equal(dupJson.emailSent, false);
+    assert.equal(sentEmails.length, 2);
+
+    // Trigger real outage -> Alice receives 1 outage email (without monitor URL), Bob (unconfirmed) receives 0
+    healthy = false;
+    await fetch(`${baseUrl}/api/monitors/${monitor.id}/check`, {
+      method: 'POST',
+      headers: { 'x-test-uid': 'owner_one' },
+    });
+    assert.equal(sentEmails.length, 3);
+    const outageEmail = sentEmails[2];
+    assert.equal(outageEmail.to, 'alice@example.com');
+    assert.match(outageEmail.subject, /Service Disruption/i);
+    assert.equal(outageEmail.html.includes('secret-health-path'), false);
+    assert.equal(outageEmail.text.includes('secret-health-path'), false);
+
+    // Owner alert-channel deliveries stayed empty (separate preference pipeline)
+    const ownerDeliv = await fetch(`${baseUrl}/api/notifications/deliveries`, {
+      headers: { 'x-test-uid': 'owner_one' },
+    });
+    const ownerDelivJson = (await ownerDeliv.json()) as { deliveries: unknown[] };
+    assert.equal(ownerDelivJson.deliveries.length, 0);
+
+    // Trigger recovery -> Alice receives 1 recovery email
+    healthy = true;
+    await fetch(`${baseUrl}/api/monitors/${monitor.id}/check`, {
+      method: 'POST',
+      headers: { 'x-test-uid': 'owner_one' },
+    });
+    assert.equal(sentEmails.length, 4);
+    assert.equal(sentEmails[3].to, 'alice@example.com');
+    assert.match(sentEmails[3].subject, /Service Recovered/i);
+
+    // Deduplication: re-recording same sent incident event returns existing delivery without duplicating
+    const latestIncident = Array.from(store.incidents.values()).at(-1)!;
+    const targetsDuringDupCheck = await store.listPublishedSubscriberTargetsForMonitor(
+      monitor.id,
+      latestIncident.id,
+      'down',
+    );
+    assert.equal(targetsDuringDupCheck.length, 0);
+
+    // Unpublished page blocks signup, public GET, AND incident emails
+    await fetch(`${baseUrl}/api/status-pages/${page.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'x-test-uid': 'owner_one' },
+      body: JSON.stringify({
+        slug: 'my-cloud',
+        title: 'My Cloud',
+        description: 'Hidden',
+        monitorIds: [monitor.id],
+        isPublished: false,
+      }),
+    });
+    const hiddenPub = await fetch(`${baseUrl}/api/public/status/my-cloud`);
+    assert.equal(hiddenPub.status, 404);
+    const hiddenSub = await fetch(`${baseUrl}/api/public/status/my-cloud/subscribers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'newuser@example.com' }),
+    });
+    assert.equal(hiddenSub.status, 404);
+
+    healthy = false;
+    await fetch(`${baseUrl}/api/monitors/${monitor.id}/check`, {
+      method: 'POST',
+      headers: { 'x-test-uid': 'owner_one' },
+    });
+    assert.equal(sentEmails.length, 4, 'Unpublished status pages must not send subscriber alerts');
+
+    // Re-publish and unsubscribe Alice using the unsubscribe token from her outage email
+    await fetch(`${baseUrl}/api/status-pages/${page.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'x-test-uid': 'owner_one' },
+      body: JSON.stringify({
+        slug: 'my-cloud',
+        title: 'My Cloud',
+        description: 'Restored',
+        monitorIds: [monitor.id],
+        isPublished: true,
+      }),
+    });
+
+    const unsubToken = outageEmail.text.match(/unsubscribe=([a-f0-9]+)/i)?.[1] || '';
+    assert.ok(unsubToken);
+    const unsubRes = await fetch(`${baseUrl}/api/public/subscribers/unsubscribe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: unsubToken }),
+    });
+    assert.equal(unsubRes.status, 200);
+    const unsubJson = (await unsubRes.json()) as { unsubscribed: boolean };
+    assert.equal(unsubJson.unsubscribed, true);
+    assert.equal(store.subscribers.get(aliceStored.id)?.status, 'unsubscribed');
+
+    // Recovery after unsubscribe sends 0 emails
+    healthy = true;
+    await fetch(`${baseUrl}/api/monitors/${monitor.id}/check`, {
+      method: 'POST',
+      headers: { 'x-test-uid': 'owner_one' },
+    });
+    assert.equal(sentEmails.length, 4);
+  } finally {
+    if (prevKey === undefined) delete process.env['RESEND_API_KEY'];
+    else process.env['RESEND_API_KEY'] = prevKey;
+    if (prevFrom === undefined) delete process.env['EMAIL_FROM'];
+    else process.env['EMAIL_FROM'] = prevFrom;
+    await Promise.all([closeServer(server), closeServer(targetServer)]);
+  }
+});
+
+test('Subscriber email failure honesty, rate limiting, CORS hardening, JSON 404, and cross-user isolation', async () => {
+  const prevKey = process.env['RESEND_API_KEY'];
+  const prevFrom = process.env['EMAIL_FROM'];
+  process.env['RESEND_API_KEY'] = 're_test_key';
+  process.env['EMAIL_FROM'] = 'StatusPulse <alerts@statuspulse.test>';
+
+  const store = new MemoryStatusPulseStore();
+  let simulateResendDown = false;
+  const app = createApiApp({
+    store,
+    authMiddleware: (req, _res, next) => {
+      const uid = String(req.headers['x-test-uid'] || 'user_one');
+      req.user = { uid, email: `${uid}@statuspulse.test`, name: uid, email_verified: true } as never;
+      next();
+    },
+    allowLoopbackInTest: true,
+    emailOptions: {
+      fetchImpl: async () => {
+        if (simulateResendDown) {
+          return new Response('Bad Gateway from Resend', { status: 502 });
+        }
+        return new Response(JSON.stringify({ id: 'ok' }), { status: 200 });
+      },
+    },
+  });
+  const server = app.listen(0, '127.0.0.1');
+  const port = await listenAsync(server);
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    // Unknown /api/* returns JSON 404 instead of HTML
+    const notFound = await fetch(`${baseUrl}/api/non-existent-endpoint`);
+    assert.equal(notFound.status, 404);
+    assert.match(notFound.headers.get('content-type') || '', /application\/json/);
+
+    // CORS rejects spoofed X-Forwarded-Host header
+    const spoofCors = await fetch(`${baseUrl}/api/health`, {
+      headers: {
+        Origin: 'https://attacker.evil',
+        'X-Forwarded-Host': 'attacker.evil',
+      },
+    });
+    assert.equal(spoofCors.status, 200);
+    assert.equal(spoofCors.headers.get('access-control-allow-origin'), null);
+
+    // Cross-user isolation on alert channels & status pages
+    const chRes = await fetch(`${baseUrl}/api/alert-channels`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-uid': 'user_one' },
+      body: JSON.stringify({ name: 'Team', type: 'email', target: 'ops@example.com' }),
+    });
+    const { channel } = (await chRes.json()) as { channel: { id: string } };
+    const crossTestChannel = await fetch(`${baseUrl}/api/alert-channels/${channel.id}/test`, {
+      method: 'POST',
+      headers: { 'x-test-uid': 'user_two' },
+    });
+    assert.equal(crossTestChannel.status, 404);
+
+    const spRes = await fetch(`${baseUrl}/api/status-pages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-uid': 'user_one' },
+      body: JSON.stringify({ slug: 'isolated-page', title: 'Isolated', description: '', monitorIds: [], isPublished: true }),
+    });
+    const { page } = (await spRes.json()) as { page: { id: string } };
+    const crossDeletePage = await fetch(`${baseUrl}/api/status-pages/${page.id}`, {
+      method: 'DELETE',
+      headers: { 'x-test-uid': 'user_two' },
+    });
+    assert.equal(crossDeletePage.status, 404);
+
+    // Resend 502 error returns 502 to signup caller and logs status='failed' (never 'sent')
+    simulateResendDown = true;
+    const failedSub = await fetch(`${baseUrl}/api/public/status/isolated-page/subscribers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'failcheck@example.com' }),
+    });
+    assert.equal(failedSub.status, 502);
+    const failedBody = (await failedSub.json()) as { emailSent: boolean; deliveryStatus: string };
+    assert.equal(failedBody.emailSent, false);
+    assert.equal(failedBody.deliveryStatus, 'failed');
+    const logged = await store.listSubscriberNotificationDeliveries(page.id);
+    assert.equal(logged[0]?.status, 'failed');
+
+    // Public subscribe endpoint enforces rate limiting (15/min -> 16th returns 429 + Retry-After)
+    simulateResendDown = false;
+    let rateLimitedResponse: Response | null = null;
+    for (let i = 0; i < 20; i++) {
+      const resp = await fetch(`${baseUrl}/api/public/status/isolated-page/subscribers`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: `burst${i}@example.com` }),
+      });
+      if (resp.status === 429) {
+        rateLimitedResponse = resp;
+        break;
+      }
+    }
+    assert.ok(rateLimitedResponse, 'Expected public subscribe rate limiter to return 429');
+    assert.ok(rateLimitedResponse.headers.get('retry-after'));
+  } finally {
+    if (prevKey === undefined) delete process.env['RESEND_API_KEY'];
+    else process.env['RESEND_API_KEY'] = prevKey;
+    if (prevFrom === undefined) delete process.env['EMAIL_FROM'];
+    else process.env['EMAIL_FROM'] = prevFrom;
+    await closeServer(server);
+  }
+});
+

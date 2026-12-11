@@ -1,21 +1,42 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, CheckCircle2, Mail, RefreshCw, XCircle } from 'lucide-react';
-import { fetchPublicStatusPage, subscribeToPublicStatusPage } from '../lib/apiClient.ts';
+import {
+  confirmSubscriberToken,
+  fetchPublicStatusPage,
+  subscribeToPublicStatusPage,
+  unsubscribeSubscriberToken,
+} from '../lib/apiClient.ts';
 import { formatDuration } from '../lib/metrics.ts';
 import type { PublicStatusPageSnapshot } from '../types/statuspulse.ts';
 import { StatusText } from './StatusText.tsx';
 
 interface PublicStatusPageViewProps {
   slug: string;
+  confirmToken?: string | null;
+  unsubscribeToken?: string | null;
+  onClearSubscriberAction?: () => void;
   onExitPublic: () => void;
 }
 
-export function PublicStatusPageView({ slug, onExitPublic }: PublicStatusPageViewProps) {
+export function PublicStatusPageView({
+  slug,
+  confirmToken,
+  unsubscribeToken,
+  onClearSubscriberAction,
+  onExitPublic,
+}: PublicStatusPageViewProps) {
   const [snapshot, setSnapshot] = useState<PublicStatusPageSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [email, setEmail] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [subscribeMessage, setSubscribeMessage] = useState<string | null>(null);
+  const [subscribeFeedback, setSubscribeFeedback] = useState<{
+    tone: 'success' | 'warning' | 'error';
+    message: string;
+  } | null>(null);
+  const [tokenActionFeedback, setTokenActionFeedback] = useState<{
+    tone: 'loading' | 'success' | 'error';
+    message: string;
+  } | null>(null);
 
   const loadSnapshot = async () => {
     setLoading(true);
@@ -31,22 +52,66 @@ export function PublicStatusPageView({ slug, onExitPublic }: PublicStatusPageVie
     void loadSnapshot();
   }, [slug]);
 
+  useEffect(() => {
+    if (!confirmToken && !unsubscribeToken) return;
+    let active = true;
+
+    const runAction = async () => {
+      setTokenActionFeedback({
+        tone: 'loading',
+        message: confirmToken ? 'Confirming your email subscription...' : 'Processing unsubscribe request...',
+      });
+      try {
+        if (confirmToken) {
+          const res = await confirmSubscriberToken(confirmToken);
+          if (!active) return;
+          setTokenActionFeedback({ tone: 'success', message: res.message });
+        } else if (unsubscribeToken) {
+          const res = await unsubscribeSubscriberToken(unsubscribeToken);
+          if (!active) return;
+          setTokenActionFeedback({ tone: 'success', message: res.message });
+        }
+      } catch (err) {
+        if (!active) return;
+        setTokenActionFeedback({
+          tone: 'error',
+          message: err instanceof Error ? err.message : 'Unable to verify subscriber link.',
+        });
+      } finally {
+        if (active) {
+          onClearSubscriberAction?.();
+        }
+      }
+    };
+
+    void runAction();
+    return () => {
+      active = false;
+    };
+  }, [confirmToken, unsubscribeToken]);
+
   const handleSubscribe = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSubscribeMessage(null);
+    setSubscribeFeedback(null);
     const trimmed = email.trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
-      setSubscribeMessage('Please enter a valid email address.');
+      setSubscribeFeedback({ tone: 'error', message: 'Please enter a valid email address.' });
       return;
     }
 
     setSubmitting(true);
     try {
-      await subscribeToPublicStatusPage(slug, trimmed);
+      const res = await subscribeToPublicStatusPage(slug, trimmed);
       setEmail('');
-      setSubscribeMessage('Subscribed. You will receive updates for published incidents.');
-    } catch {
-      setSubscribeMessage('Unable to subscribe right now. Please try again later.');
+      setSubscribeFeedback({
+        tone: res.deliveryStatus === 'skipped' ? 'warning' : 'success',
+        message: res.message,
+      });
+    } catch (err) {
+      setSubscribeFeedback({
+        tone: 'error',
+        message: err instanceof Error ? err.message : 'Unable to subscribe right now. Please try again later.',
+      });
     } finally {
       setSubmitting(false);
     }
@@ -112,6 +177,30 @@ export function PublicStatusPageView({ slug, onExitPublic }: PublicStatusPageVie
       </header>
 
       <main className="max-w-4xl mx-auto px-6 py-10 space-y-8">
+        {tokenActionFeedback && (
+          <div
+            role="status"
+            className={`border rounded-xl px-5 py-4 text-xs flex items-center justify-between gap-4 ${
+              tokenActionFeedback.tone === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                : tokenActionFeedback.tone === 'error'
+                  ? 'bg-red-50 border-red-200 text-red-900'
+                  : 'bg-slate-100 border-slate-200 text-slate-700'
+            }`}
+          >
+            <span>{tokenActionFeedback.message}</span>
+            {tokenActionFeedback.tone !== 'loading' && (
+              <button
+                type="button"
+                onClick={() => setTokenActionFeedback(null)}
+                className="font-semibold underline cursor-pointer shrink-0"
+              >
+                Dismiss
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Overall Banner */}
         <div
           className={`border rounded-xl p-6 flex items-center justify-between gap-4 ${
@@ -216,7 +305,7 @@ export function PublicStatusPageView({ slug, onExitPublic }: PublicStatusPageVie
             </h2>
           </div>
           <p className="text-xs text-slate-600 mb-4">
-            Enter your email to be notified when outages or recoveries are published for this status page.
+            Enter your email to receive a confirmation link. Confirmed subscribers are notified when outages or recoveries are published for this status page.
           </p>
           <form onSubmit={handleSubscribe} className="flex flex-col sm:flex-row gap-3">
             <input
@@ -232,11 +321,21 @@ export function PublicStatusPageView({ slug, onExitPublic }: PublicStatusPageVie
               disabled={submitting}
               className="px-5 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap cursor-pointer"
             >
-              {submitting ? 'Subscribing...' : 'Subscribe'}
+              {submitting ? 'Submitting...' : 'Subscribe'}
             </button>
           </form>
-          {subscribeMessage && (
-            <p className="text-xs text-slate-700 mt-3">{subscribeMessage}</p>
+          {subscribeFeedback && (
+            <p
+              className={`text-xs mt-3 ${
+                subscribeFeedback.tone === 'error'
+                  ? 'text-red-700'
+                  : subscribeFeedback.tone === 'warning'
+                    ? 'text-amber-700'
+                    : 'text-emerald-700'
+              }`}
+            >
+              {subscribeFeedback.message}
+            </p>
           )}
         </section>
       </main>

@@ -11,12 +11,36 @@ import type {
   MonitorRecord,
   NotificationDeliveryRecord,
   PublicStatusPageSnapshotRecord,
+  PublishedSubscriberTarget,
   SchedulerRunRecord,
   StatusPageRecord,
   StatusPulseStore,
+  SubscriberActionResult,
+  SubscriberDeliveryRecord,
+  SubscriberStatus,
+  SubscriberSubscribeInput,
+  SubscriberSubscribeResult,
   UpdateMonitorInput,
   UserProfileRecord,
 } from './types.ts';
+
+export interface MemorySubscriberRecord {
+  id: string;
+  statusPageId: string;
+  email: string;
+  status: SubscriberStatus;
+  confirmTokenHash: string | null;
+  confirmTokenExpiresAt: string | null;
+  confirmedAt: string | null;
+  unsubscribeTokenHash: string | null;
+  unsubscribedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MemorySubscriberDeliveryEntry extends SubscriberDeliveryRecord {
+  unsubscribeTokenHash: string | null;
+}
 
 /**
  * In-memory relational test double for automated unit/integration tests
@@ -31,7 +55,8 @@ export class MemoryStatusPulseStore implements StatusPulseStore {
   public channels = new Map<string, AlertChannelRecord>();
   public deliveries: NotificationDeliveryRecord[] = [];
   public statusPages = new Map<string, StatusPageRecord>();
-  public subscribers = new Map<string, Set<string>>();
+  public subscribers = new Map<string, MemorySubscriberRecord>();
+  public subscriberDeliveries: MemorySubscriberDeliveryEntry[] = [];
   public auditLogs: AuditLogRecord[] = [];
   public schedulerRuns: SchedulerRunRecord[] = [];
   private schedulerLocked = false;
@@ -611,7 +636,6 @@ export class MemoryStatusPulseStore implements StatusPulseStore {
 
     return {
       slug: page.slug,
-      ownerId: page.ownerId,
       title: page.title,
       description: page.description,
       isPublished: page.isPublished,
@@ -622,14 +646,241 @@ export class MemoryStatusPulseStore implements StatusPulseStore {
     };
   }
 
-  public async subscribeToStatusPage(slug: string, email: string): Promise<{ subscribed: boolean }> {
+  public async subscribeToStatusPage(
+    slug: string,
+    email: string,
+    tokens: SubscriberSubscribeInput,
+  ): Promise<SubscriberSubscribeResult> {
     const cleanSlug = slug.trim().toLowerCase();
+    const cleanEmail = email.trim().toLowerCase().slice(0, 254);
     const page = Array.from(this.statusPages.values()).find((p) => p.slug === cleanSlug && p.isPublished);
     if (!page) throw new Error('Status page not found or unpublished.');
-    const set = this.subscribers.get(page.id) || new Set<string>();
-    set.add(email.trim().toLowerCase());
-    this.subscribers.set(page.id, set);
-    return { subscribed: true };
+
+    const existing = Array.from(this.subscribers.values()).find(
+      (s) => s.statusPageId === page.id && s.email === cleanEmail,
+    );
+    const now = new Date().toISOString();
+
+    if (existing) {
+      if (existing.status === 'active' && existing.confirmedAt && !existing.unsubscribedAt) {
+        return {
+          outcome: 'already_active',
+          statusPageId: page.id,
+          statusPageSlug: page.slug,
+          statusPageTitle: page.title,
+          subscriberId: existing.id,
+        };
+      }
+      const updated: MemorySubscriberRecord = {
+        ...existing,
+        status: 'pending',
+        confirmTokenHash: tokens.confirmTokenHash,
+        confirmTokenExpiresAt: tokens.confirmExpiresAt,
+        confirmedAt: null,
+        unsubscribeTokenHash: tokens.unsubscribeTokenHash,
+        unsubscribedAt: null,
+        updatedAt: now,
+      };
+      this.subscribers.set(existing.id, updated);
+      return {
+        outcome: 'reissued_pending',
+        statusPageId: page.id,
+        statusPageSlug: page.slug,
+        statusPageTitle: page.title,
+        subscriberId: existing.id,
+      };
+    }
+
+    const created: MemorySubscriberRecord = {
+      id: crypto.randomUUID(),
+      statusPageId: page.id,
+      email: cleanEmail,
+      status: 'pending',
+      confirmTokenHash: tokens.confirmTokenHash,
+      confirmTokenExpiresAt: tokens.confirmExpiresAt,
+      confirmedAt: null,
+      unsubscribeTokenHash: tokens.unsubscribeTokenHash,
+      unsubscribedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.subscribers.set(created.id, created);
+    return {
+      outcome: 'created_pending',
+      statusPageId: page.id,
+      statusPageSlug: page.slug,
+      statusPageTitle: page.title,
+      subscriberId: created.id,
+    };
+  }
+
+  public async confirmStatusPageSubscriber(tokenHash: string): Promise<SubscriberActionResult> {
+    if (!tokenHash) return { ok: false, reason: 'invalid_token' };
+    const sub = Array.from(this.subscribers.values()).find((s) => s.confirmTokenHash === tokenHash);
+    if (!sub) return { ok: false, reason: 'invalid_token' };
+    const page = this.statusPages.get(sub.statusPageId);
+    if (!page || !page.isPublished) return { ok: false, reason: 'page_unavailable' };
+
+    const expiresMs = sub.confirmTokenExpiresAt ? new Date(sub.confirmTokenExpiresAt).getTime() : 0;
+    if (!expiresMs || expiresMs <= Date.now()) {
+      return {
+        ok: false,
+        reason: 'expired_token',
+        statusPageSlug: page.slug,
+        statusPageTitle: page.title,
+      };
+    }
+
+    if (sub.status === 'active') {
+      return {
+        ok: true,
+        alreadyDone: true,
+        statusPageSlug: page.slug,
+        statusPageTitle: page.title,
+      };
+    }
+
+    const now = new Date().toISOString();
+    this.subscribers.set(sub.id, {
+      ...sub,
+      status: 'active',
+      confirmedAt: sub.confirmedAt || now,
+      unsubscribedAt: null,
+      confirmTokenHash: null,
+      confirmTokenExpiresAt: null,
+      updatedAt: now,
+    });
+
+    return {
+      ok: true,
+      alreadyDone: false,
+      statusPageSlug: page.slug,
+      statusPageTitle: page.title,
+    };
+  }
+
+  public async unsubscribeStatusPageSubscriber(tokenHash: string): Promise<SubscriberActionResult> {
+    if (!tokenHash) return { ok: false, reason: 'invalid_token' };
+    let sub = Array.from(this.subscribers.values()).find((s) => s.unsubscribeTokenHash === tokenHash);
+    if (!sub) {
+      const deliveryMatch = this.subscriberDeliveries.find((d) => d.unsubscribeTokenHash === tokenHash);
+      if (deliveryMatch) {
+        sub = this.subscribers.get(deliveryMatch.subscriberId);
+      }
+    }
+    if (!sub) return { ok: false, reason: 'invalid_token' };
+    const page = this.statusPages.get(sub.statusPageId);
+    if (!page) return { ok: false, reason: 'invalid_token' };
+
+    if (sub.status === 'unsubscribed') {
+      return {
+        ok: true,
+        alreadyDone: true,
+        statusPageSlug: page.slug,
+        statusPageTitle: page.title,
+      };
+    }
+
+    const now = new Date().toISOString();
+    this.subscribers.set(sub.id, {
+      ...sub,
+      status: 'unsubscribed',
+      unsubscribedAt: now,
+      confirmTokenHash: null,
+      confirmTokenExpiresAt: null,
+      updatedAt: now,
+    });
+
+    return {
+      ok: true,
+      alreadyDone: false,
+      statusPageSlug: page.slug,
+      statusPageTitle: page.title,
+    };
+  }
+
+  public async listPublishedSubscriberTargetsForMonitor(
+    monitorId: string,
+    incidentId: string | null,
+    eventType: 'down' | 'recovery',
+  ): Promise<PublishedSubscriberTarget[]> {
+    const pages = Array.from(this.statusPages.values()).filter(
+      (p) => p.isPublished && p.monitorIds.includes(monitorId),
+    );
+    const targets: PublishedSubscriberTarget[] = [];
+
+    for (const page of pages) {
+      for (const sub of this.subscribers.values()) {
+        if (
+          sub.statusPageId === page.id &&
+          sub.status === 'active' &&
+          sub.confirmedAt !== null &&
+          sub.unsubscribedAt === null
+        ) {
+          const alreadySent =
+            incidentId !== null &&
+            this.subscriberDeliveries.some(
+              (d) =>
+                d.subscriberId === sub.id &&
+                d.incidentId === incidentId &&
+                d.eventType === eventType &&
+                d.status === 'sent',
+            );
+          if (!alreadySent) {
+            targets.push({
+              subscriberId: sub.id,
+              email: sub.email,
+              statusPageId: page.id,
+              statusPageSlug: page.slug,
+              statusPageTitle: page.title,
+            });
+          }
+        }
+      }
+    }
+    return targets;
+  }
+
+  public async recordSubscriberNotificationDelivery(delivery: {
+    statusPageId: string;
+    subscriberId: string;
+    incidentId: string | null;
+    eventType: 'confirm' | 'down' | 'recovery';
+    status: 'sent' | 'failed' | 'skipped';
+    attempts: number;
+    errorMessage?: string;
+    unsubscribeTokenHash?: string;
+  }): Promise<SubscriberDeliveryRecord> {
+    if (delivery.incidentId && delivery.status === 'sent') {
+      const existing = this.subscriberDeliveries.find(
+        (d) =>
+          d.subscriberId === delivery.subscriberId &&
+          d.incidentId === delivery.incidentId &&
+          d.eventType === delivery.eventType &&
+          d.status === 'sent',
+      );
+      if (existing) {
+        return existing;
+      }
+    }
+    const rec: MemorySubscriberDeliveryEntry = {
+      id: String(this.seq++),
+      statusPageId: delivery.statusPageId,
+      subscriberId: delivery.subscriberId,
+      incidentId: delivery.incidentId,
+      eventType: delivery.eventType,
+      status: delivery.status,
+      attempts: delivery.attempts,
+      errorMessage: delivery.errorMessage ? delivery.errorMessage.slice(0, 300) : null,
+      unsubscribeTokenHash: delivery.unsubscribeTokenHash || null,
+      sentAt: new Date().toISOString(),
+    };
+    this.subscriberDeliveries.unshift(rec);
+    return rec;
+  }
+
+  public async listSubscriberNotificationDeliveries(statusPageId: string): Promise<SubscriberDeliveryRecord[]> {
+    return this.subscriberDeliveries.filter((d) => d.statusPageId === statusPageId).slice(0, 100);
   }
 
   public async logAuditEvent(
