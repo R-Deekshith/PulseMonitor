@@ -58,7 +58,7 @@ Configure these in AI Studio Secrets, Render Environment Variables, or local `.e
    ```
 6. Run TypeScript check, production build, and automated tests:
    ```bash
-   npm run lint
+   npm run typecheck
    npm run build
    npm test
    ```
