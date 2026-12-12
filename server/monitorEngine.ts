@@ -136,7 +136,7 @@ export async function executeHttpCheck(
         family: target.family,
         method,
         headers: {
-          'User-Agent': 'StatusPulse-Monitor/1.0 (+https://statuspulse.dev)',
+          'User-Agent': 'PulseMonitor-Monitor/1.0 (+https://statuspulse.dev)',
           ...headers,
         },
         timeoutMs,

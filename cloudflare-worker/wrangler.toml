@@ -1,4 +1,4 @@
-name = "statuspulse-cron-trigger"
+name = "pulsemonitor-cron-trigger"
 main = "cron-trigger.ts"
 compatibility_date = "2025-01-01"
 
@@ -9,5 +9,5 @@ crons = ["*/5 * * * *"]
 BACKEND_URL = "https://statuspulse-backend-zdap.onrender.com"
 
 # Configure these via Cloudflare dashboard or `wrangler secret put`:
-# - BACKEND_URL (e.g. https://your-statuspulse-backend.onrender.com)
+# - BACKEND_URL (e.g. https://your-pulsemonitor-backend.onrender.com)
 # - SCHEDULER_SECRET (must match SCHEDULER_SECRET on Render backend)

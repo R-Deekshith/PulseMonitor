@@ -24,7 +24,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   public componentDidCatch(error: Error, info: ErrorInfo): void {
-    console.error('StatusPulse ErrorBoundary caught error:', error, info);
+    console.error('PulseMonitor ErrorBoundary caught error:', error, info);
   }
 
   public render() {
@@ -37,7 +37,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
               <h1 className="text-lg font-semibold text-slate-900">Something went wrong</h1>
             </div>
             <p className="text-sm text-slate-600 mb-4 leading-relaxed">
-              StatusPulse encountered an error while syncing data. Your monitoring configuration remains safe.
+              PulseMonitor encountered an error while syncing data. Your monitoring configuration remains safe.
             </p>
             <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 mb-6 text-xs font-mono text-slate-700 break-words max-h-36 overflow-auto">
               {this.state.message}

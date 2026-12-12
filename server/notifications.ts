@@ -28,7 +28,7 @@ export interface SendWebhookOptions extends ValidateUrlOptions {
 function isValidSenderAddress(sender: string): boolean {
   const trimmed = sender.trim();
   if (!trimmed) return false;
-  // Accept either plain email (alerts@domain.com) or display format (StatusPulse <alerts@domain.com>)
+  // Accept either plain email (alerts@domain.com) or display format (PulseMonitor <alerts@domain.com>)
   const angleMatch = trimmed.match(/<([^<>]+)>$/);
   const addr = angleMatch ? angleMatch[1].trim() : trimmed;
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(addr);
@@ -131,7 +131,7 @@ export async function sendWebhookNotification(
   const retryDelayBaseMs = options.retryDelayMs ?? 500;
 
   const body = JSON.stringify({
-    source: 'StatusPulse',
+    source: 'PulseMonitor',
     event: params.eventType,
     timestamp: new Date().toISOString(),
     data: params.payload,
@@ -139,7 +139,7 @@ export async function sendWebhookNotification(
 
   const baseHeaders: Record<string, string> = {
     'Content-Type': 'application/json',
-    'User-Agent': 'StatusPulse-Webhook/1.0',
+    'User-Agent': 'PulseMonitor-Webhook/1.0',
   };
 
   if (config.webhookSigningSecret) {
@@ -148,6 +148,8 @@ export async function sendWebhookNotification(
       .update(body)
       .digest('hex');
     baseHeaders['X-StatusPulse-Signature'] = `sha256=${signature}`;
+    // Keep the legacy header for existing webhook consumers while exposing the new brand.
+    baseHeaders['X-PulseMonitor-Signature'] = `sha256=${signature}`;
   }
 
   const maxAttempts = 3;
@@ -206,6 +208,7 @@ export async function sendWebhookNotification(
             const nextHeaders = { ...currentHeaders };
             delete nextHeaders['Content-Type'];
             delete nextHeaders['X-StatusPulse-Signature'];
+            delete nextHeaders['X-PulseMonitor-Signature'];
             currentHeaders = nextHeaders;
           }
           continue;

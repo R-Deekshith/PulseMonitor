@@ -1,4 +1,4 @@
--- StatusPulse Migration 003: Keep application data accessible only through the trusted backend.
+-- PulseMonitor Migration 003: Keep application data accessible only through the trusted backend.
 -- The server connects directly with its private PostgreSQL DATABASE_URL. Browser-facing
 -- Supabase roles must not receive direct table or sequence privileges.
 

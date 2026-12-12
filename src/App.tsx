@@ -149,7 +149,7 @@ function StandaloneSubscriberTokenView({
     <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
       <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-8 text-center space-y-4">
         <h1 className="font-display text-lg font-bold text-slate-900">
-          {state.title || 'StatusPulse Subscription'}
+          {state.title || 'PulseMonitor Subscription'}
         </h1>
         <p
           className={`text-sm ${
@@ -185,7 +185,7 @@ function StandaloneSubscriberTokenView({
   );
 }
 
-function StatusPulseApp() {
+function PulseMonitorApp() {
   const [publicSlug, setPublicSlug] = useState<string | null>(() => getInitialPublicSlug());
   const [subscriberTokens, setSubscriberTokens] = useState<{
     confirmToken: string | null;
@@ -395,7 +395,7 @@ function StatusPulseApp() {
   if (!authReady) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center text-sm text-slate-600">
-        Initializing StatusPulse...
+        Initializing PulseMonitor...
       </div>
     );
   }
@@ -419,7 +419,7 @@ function StatusPulseApp() {
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col lg:flex-row">
       {/* Mobile Header */}
       <div className="lg:hidden bg-white border-b border-slate-200 px-4 py-3 flex items-center justify-between">
-        <span className="font-display text-lg font-bold text-slate-900">StatusPulse</span>
+        <span className="font-display text-lg font-bold text-slate-900">PulseMonitor</span>
         <button
           type="button"
           onClick={() => setMobileMenuOpen((v) => !v)}
@@ -437,7 +437,7 @@ function StatusPulseApp() {
       >
         <div className="hidden lg:flex items-center px-6 py-5 border-b border-slate-200">
           <span className="font-display text-lg font-bold tracking-tight text-slate-900">
-            StatusPulse
+            PulseMonitor
           </span>
         </div>
 
@@ -648,8 +648,8 @@ function StatusPulseApp() {
 export default function App() {
   return (
     <ErrorBoundary>
-      <Suspense fallback={<div className="min-h-screen bg-slate-50 flex items-center justify-center text-sm text-slate-600">Loading StatusPulse...</div>}>
-        <StatusPulseApp />
+      <Suspense fallback={<div className="min-h-screen bg-slate-50 flex items-center justify-center text-sm text-slate-600">Loading PulseMonitor...</div>}>
+        <PulseMonitorApp />
       </Suspense>
     </ErrorBoundary>
   );

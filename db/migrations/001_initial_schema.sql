@@ -1,4 +1,4 @@
--- StatusPulse Initial PostgreSQL Schema (Supabase compatible)
+-- PulseMonitor Initial PostgreSQL Schema (Supabase compatible)
 -- Preserves Firebase Auth UIDs as text primary keys on users(uid)
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;

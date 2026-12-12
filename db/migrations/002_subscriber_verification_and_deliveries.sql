@@ -1,4 +1,4 @@
--- StatusPulse Migration 002: Double opt-in subscriber verification, unsubscribe tokens,
+-- PulseMonitor Migration 002: Double opt-in subscriber verification, unsubscribe tokens,
 -- and subscriber incident notification delivery tracking.
 
 ALTER TABLE subscribers

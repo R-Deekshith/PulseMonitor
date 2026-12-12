@@ -1,4 +1,4 @@
-# StatusPulse Security Specification (Firestore Rules Phase 0)
+# PulseMonitor Security Specification (Firestore Rules Phase 0)
 
 ## 1. Data Invariants
 1. Every private document (`users`, `monitors`, `checks`, `incidents`, `alertChannels`, `notificationDeliveries`, `statusPages`, `auditLogs`) is strictly owned by `request.auth.uid` (`ownerId == request.auth.uid` or `uid == request.auth.uid`).

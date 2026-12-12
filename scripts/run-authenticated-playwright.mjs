@@ -1,6 +1,6 @@
 import { chromium, expect } from '@playwright/test';
 
-const baseURL = process.env.STATUSPULSE_E2E_BASE_URL || 'https://statuspulse-backend-zdap.onrender.com';
+const baseURL = (process.env.PULSEMONITOR_E2E_BASE_URL || process.env.STATUSPULSE_E2E_BASE_URL) || 'https://statuspulse-backend-zdap.onrender.com';
 const browser = await chromium.connectOverCDP('http://127.0.0.1:9223');
 const context = browser.contexts()[0];
 const page = context.pages()[0] || await context.newPage();
@@ -64,8 +64,8 @@ try {
     await expect(card.getByText('Published')).toBeVisible();
     await card.getByRole('button', { name: 'View Live' }).click();
     await expect(page.getByText('Monitored Services')).toBeVisible({ timeout: 20000 });
-    await expect(page.getByRole('button', { name: 'Back to StatusPulse' })).toBeVisible();
-    await page.getByRole('button', { name: 'Back to StatusPulse' }).click();
+    await expect(page.getByRole('button', { name: 'Back to PulseMonitor' })).toBeVisible();
+    await page.getByRole('button', { name: 'Back to PulseMonitor' }).click();
     await page.getByRole('button', { name: 'Status Pages', exact: true }).click();
     const savedCard = page.locator('div.border').filter({ has: page.getByRole('heading', { name: title, exact: true }) }).last();
     await savedCard.getByTitle('Delete status page').click();

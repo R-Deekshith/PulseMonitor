@@ -1,6 +1,8 @@
 {
-  "name": "StatusPulse",
+  "name": "PulseMonitor",
   "description": "Production-grade website and API uptime monitoring platform with automated checks, incident tracking, alerts, and public status pages.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

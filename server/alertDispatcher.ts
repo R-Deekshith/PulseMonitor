@@ -68,10 +68,10 @@ export async function dispatchChannelNotification(
   if (params.channel.type === 'email') {
     const subjectPrefix =
       params.eventType === 'down'
-        ? `[StatusPulse Alert] ${safeName} is DOWN`
+        ? `[PulseMonitor Alert] ${safeName} is DOWN`
         : params.eventType === 'recovery'
-          ? `[StatusPulse Recovered] ${safeName} is UP`
-          : `[StatusPulse Test] Notification test for ${safeName}`;
+          ? `[PulseMonitor Recovered] ${safeName} is UP`
+          : `[PulseMonitor Test] Notification test for ${safeName}`;
 
     const durationNote =
       params.eventType === 'recovery' && typeof params.durationSeconds === 'number'
@@ -85,7 +85,7 @@ export async function dispatchChannelNotification(
         <p style="margin: 0 0 8px 0;"><strong>Endpoint:</strong> ${escapeHtml(safeUrl)}</p>
         <p style="margin: 0 0 8px 0;"><strong>Details:</strong> ${escapeHtml(safeReason)}</p>
         ${durationNote}
-        <p style="margin: 16px 0 0 0; font-size: 12px; color: #64748b;">Sent by StatusPulse Monitoring</p>
+        <p style="margin: 16px 0 0 0; font-size: 12px; color: #64748b;">Sent by PulseMonitor Monitoring</p>
       </div>
     `;
     const text = `${subjectPrefix}\nMonitor: ${safeName}\nEndpoint: ${safeUrl}\nDetails: ${safeReason}`;

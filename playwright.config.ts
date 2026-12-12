@@ -1,7 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
-const baseURL = process.env['STATUSPULSE_E2E_BASE_URL'] || 'https://statuspulse-backend-zdap.onrender.com';
-const storageState = process.env['STATUSPULSE_E2E_STORAGE_STATE'];
+const baseURL = (process.env['PULSEMONITOR_E2E_BASE_URL'] || process.env['STATUSPULSE_E2E_BASE_URL']) || 'https://statuspulse-backend-zdap.onrender.com';
+const storageState = (process.env['PULSEMONITOR_E2E_STORAGE_STATE'] || process.env['STATUSPULSE_E2E_STORAGE_STATE']);
 
 export default defineConfig({
   testDir: './e2e',

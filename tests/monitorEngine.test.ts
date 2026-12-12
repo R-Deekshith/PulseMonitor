@@ -396,7 +396,7 @@ test('sendResendEmail reports skipped when unconfigured, retries transient 5xx, 
     assert.equal(skipped.attempts, 0);
 
     process.env['RESEND_API_KEY'] = 're_test_key';
-    process.env['EMAIL_FROM'] = 'StatusPulse <alerts@example.com>';
+    process.env['EMAIL_FROM'] = 'PulseMonitor <alerts@example.com>';
 
     let callCount = 0;
     const retrySuccess = await sendResendEmail(

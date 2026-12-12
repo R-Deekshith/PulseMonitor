@@ -147,7 +147,7 @@ async function runMigration() {
           [
             uid,
             String(u.email || 'user@example.com'),
-            String(u.displayName || 'StatusPulse User'),
+            String(u.displayName || 'PulseMonitor User'),
             Number(u.monitorLimit || 10),
             toIsoDate(u.createdAt),
             toIsoDate(u.updatedAt),

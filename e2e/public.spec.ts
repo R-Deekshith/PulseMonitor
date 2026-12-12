@@ -1,10 +1,10 @@
 import { expect, test } from '@playwright/test';
 
-test.describe('StatusPulse public website', () => {
+test.describe('PulseMonitor public website', () => {
   test('homepage loads and renders its main product information', async ({ page }) => {
     const response = await page.goto('/');
     expect(response?.status()).toBe(200);
-    await expect(page).toHaveTitle(/StatusPulse/);
+    await expect(page).toHaveTitle(/PulseMonitor/);
     await expect(page.getByRole('heading', { name: /Detect service outages before your users report them/i })).toBeVisible();
     await expect(page.getByText('Scheduled check interval')).toBeVisible();
     await expect(page.getByText('Automated probes per monitor')).toBeVisible();
@@ -23,7 +23,7 @@ test.describe('StatusPulse public website', () => {
   test('sign-up screen validates monitoring permission acknowledgement', async ({ page }) => {
     await page.goto('/');
     await page.getByRole('button', { name: 'Start Monitoring Free' }).click();
-    await expect(page.getByRole('heading', { name: 'Create your StatusPulse account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Create your PulseMonitor account' })).toBeVisible();
     const permission = page.getByRole('checkbox');
     await expect(permission).toBeChecked();
     await permission.uncheck();
@@ -35,20 +35,20 @@ test.describe('StatusPulse public website', () => {
   test('sign-in and sign-up tabs switch and back returns to landing page', async ({ page }) => {
     await page.goto('/');
     await page.getByRole('button', { name: 'Sign In' }).first().click();
-    await expect(page.getByRole('heading', { name: 'Sign in to StatusPulse' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Sign in to PulseMonitor' })).toBeVisible();
     await page.getByRole('button', { name: 'Create Account' }).click();
-    await expect(page.getByRole('heading', { name: 'Create your StatusPulse account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Create your PulseMonitor account' })).toBeVisible();
     await page.getByRole('button', { name: 'Sign In', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Sign in to StatusPulse' })).toBeVisible();
-    await page.getByRole('button', { name: 'Back to StatusPulse' }).click();
+    await expect(page.getByRole('heading', { name: 'Sign in to PulseMonitor' })).toBeVisible();
+    await page.getByRole('button', { name: 'Back to PulseMonitor' }).click();
     await expect(page.getByRole('heading', { name: /Detect service outages/i })).toBeVisible();
   });
 
   test('Google sign-in launches the provider flow and handles a closed popup', async ({ page }) => {
     await page.goto('/');
     await page.getByRole('button', { name: 'Sign In' }).first().click();
-    await expect(page.getByRole('heading', { name: 'Sign in to StatusPulse' })).toBeVisible();
-    const configuredHost = new URL(process.env['STATUSPULSE_E2E_BASE_URL'] || 'https://statuspulse-backend-zdap.onrender.com').hostname;
+    await expect(page.getByRole('heading', { name: 'Sign in to PulseMonitor' })).toBeVisible();
+    const configuredHost = new URL((process.env['PULSEMONITOR_E2E_BASE_URL'] || process.env['STATUSPULSE_E2E_BASE_URL']) || 'https://statuspulse-backend-zdap.onrender.com').hostname;
     if (configuredHost === '127.0.0.1' || configuredHost === 'localhost') {
       // Firebase blocks local OAuth origins until explicitly added to authorized domains.
       await page.getByRole('button', { name: 'Continue with Google' }).click();

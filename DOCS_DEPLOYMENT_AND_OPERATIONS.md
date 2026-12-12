@@ -1,4 +1,4 @@
-# StatusPulse — Setup, Supabase PostgreSQL Migration & Operations Guide
+# PulseMonitor — Setup, Supabase PostgreSQL Migration & Operations Guide
 
 ## 1. Architecture Overview
 
@@ -23,7 +23,7 @@ Configure these in AI Studio Secrets, Render Environment Variables, or local `.e
 | `SCHEDULER_SECRET` | Generate via `openssl rand -hex 32` | Authenticates `POST /api/scheduler/run` from Cloudflare Workers |
 | `RESEND_API_KEY` | Resend Dashboard -> API Keys | Sends outage & recovery emails |
 | `EMAIL_FROM` | Verified sender domain in Resend (e.g. `alerts@yourdomain.com`) | Sender address for transactional emails |
-| `WEBHOOK_SIGNING_SECRET` | Generate via `openssl rand -hex 32` | Signs outbound webhook payloads with `X-StatusPulse-Signature` |
+| `WEBHOOK_SIGNING_SECRET` | Generate via `openssl rand -hex 32` | Signs outbound webhook payloads with `X-PulseMonitor-Signature` |
 | `FRONTEND_URL` | Cloudflare Pages URL (if hosting frontend separately) | Allowed CORS origin for authenticated `/api/*` requests |
 | `FREE_PLAN_MAX_MONITORS` | Default `10` | Configurable monitor limit per user |
 | `FREE_PLAN_CHECK_INTERVAL_SECONDS` | Default `300` | Check interval (5 minutes) |
@@ -120,9 +120,9 @@ To safely copy any existing Firestore records into Supabase PostgreSQL:
 1. **7-Day Raw Check Retention**: Run via **Settings -> Run 7-Day Retention Cleanup** (`POST /api/retention/cleanup`). Removes raw rows in `monitor_checks` older than `FREE_PLAN_RETENTION_DAYS` while preserving aggregated monitor counters and incident history.
 2. **Logical Backup (`pg_dump`)**:
    ```bash
-   pg_dump "$DIRECT_URL" --format=custom --no-owner --file="statuspulse-$(date +%Y%m%d).dump"
+   pg_dump "$DIRECT_URL" --format=custom --no-owner --file="pulsemonitor-$(date +%Y%m%d).dump"
    ```
 3. **Restore (`pg_restore`)**:
    ```bash
-   pg_restore --dbname="$DIRECT_URL" --clean --if-exists --no-owner "statuspulse-YYYYMMDD.dump"
+   pg_restore --dbname="$DIRECT_URL" --clean --if-exists --no-owner "pulsemonitor-YYYYMMDD.dump"
    ```

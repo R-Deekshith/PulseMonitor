@@ -70,7 +70,7 @@ async function startServer() {
   intervalHandle.unref();
 
   const server = app.listen(config.port, '0.0.0.0', () => {
-    console.log(`StatusPulse server listening on http://0.0.0.0:${config.port}`);
+    console.log(`PulseMonitor server listening on http://0.0.0.0:${config.port}`);
   });
 
   const shutdown = async () => {

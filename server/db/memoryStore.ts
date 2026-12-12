@@ -82,7 +82,7 @@ export class MemoryStatusPulseStore implements StatusPulseStore {
     const profile: UserProfileRecord = {
       uid,
       email: email || 'user@example.com',
-      displayName: (displayName || email.split('@')[0] || 'StatusPulse User').slice(0, 100),
+      displayName: (displayName || email.split('@')[0] || 'PulseMonitor User').slice(0, 100),
       plan: 'free',
       accountStatus: 'active',
       monitorLimit: Math.min(Math.max(defaultMonitorLimit, 1), 100),
@@ -90,7 +90,7 @@ export class MemoryStatusPulseStore implements StatusPulseStore {
       updatedAt: now,
     };
     this.users.set(uid, profile);
-    await this.logAuditEvent(uid, 'account.created', 'user', uid, `Created StatusPulse account for ${profile.email}`);
+    await this.logAuditEvent(uid, 'account.created', 'user', uid, `Created PulseMonitor account for ${profile.email}`);
     return profile;
   }
 

@@ -199,7 +199,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const displayName =
       typeof req.user!.name === 'string' && req.user!.name.trim()
         ? req.user!.name
-        : email.split('@')[0] || 'StatusPulse User';
+        : email.split('@')[0] || 'PulseMonitor User';
     return store.ensureUserProfile(uid, email, displayName, liveConfig.freePlanMaxMonitors);
   };
 
@@ -209,7 +209,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const dbStatus = await store.checkHealth();
     res.json({
       ok: true,
-      service: 'StatusPulse',
+      service: 'PulseMonitor',
       timestamp: new Date().toISOString(),
       database: dbStatus,
       capabilities: {
@@ -802,7 +802,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           ownerId: req.user!.uid,
           incidentId: null,
           eventType: 'test',
-          monitorName: 'StatusPulse Test Check',
+          monitorName: 'PulseMonitor Test Check',
           monitorUrl: origin,
           reason: 'Manual test notification triggered from Settings.',
           channel: { id: channel.id, type: channel.type, target: channel.target },

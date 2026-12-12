@@ -20,7 +20,7 @@ export function LandingPage({ onOpenAuth, limits }: LandingPageProps) {
             href="#top"
             className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
           >
-            StatusPulse
+            PulseMonitor
           </a>
 
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
@@ -65,7 +65,7 @@ export function LandingPage({ onOpenAuth, limits }: LandingPageProps) {
                 Detect service outages before your users report them.
               </h1>
               <p className="text-base text-slate-600 leading-relaxed max-w-xl mb-8">
-                StatusPulse checks your websites and REST endpoints every five minutes, confirms failures across consecutive probes, notifies your team via email and webhooks, and publishes clear status pages.
+                PulseMonitor checks your websites and REST endpoints every five minutes, confirms failures across consecutive probes, notifies your team via email and webhooks, and publishes clear status pages.
               </p>
 
               <div className="flex flex-wrap items-center gap-4">
@@ -95,7 +95,7 @@ export function LandingPage({ onOpenAuth, limits }: LandingPageProps) {
                     decoding="sync"
                     width={720}
                     height={403}
-                    alt="Modern server infrastructure corridor monitored by StatusPulse"
+                    alt="Modern server infrastructure corridor monitored by PulseMonitor"
                     referrerPolicy="no-referrer"
                     onError={() => setHeroImgError(true)}
                     className="w-full h-full object-cover"
@@ -103,7 +103,7 @@ export function LandingPage({ onOpenAuth, limits }: LandingPageProps) {
                 ) : (
                   <div className="w-full h-full min-h-[220px] lg:min-h-[280px] flex flex-col items-center justify-center p-8 text-slate-300 bg-gradient-to-br from-slate-900 to-slate-800">
                     <Server className="w-10 h-10 mb-3 text-blue-400" />
-                    <p className="text-sm font-medium">StatusPulse Monitoring Infrastructure</p>
+                    <p className="text-sm font-medium">PulseMonitor Monitoring Infrastructure</p>
                   </div>
                 )}
               </div>
@@ -275,7 +275,7 @@ export function LandingPage({ onOpenAuth, limits }: LandingPageProps) {
                 Transparent Architecture
               </h2>
               <p className="text-sm text-slate-600 leading-relaxed mb-6">
-                StatusPulse separates the React client, Express monitoring engine, Cloudflare Workers 5-minute cron trigger, and cloud persistence so each layer stays inspectable and resilient.
+                PulseMonitor separates the React client, Express monitoring engine, Cloudflare Workers 5-minute cron trigger, and cloud persistence so each layer stays inspectable and resilient.
               </p>
               <div className="border border-slate-200 rounded-xl bg-slate-50 p-6 font-mono text-xs text-slate-700 space-y-2 leading-relaxed">
                 <div>React SPA (Cloudflare Pages) &rarr; HTTPS REST API</div>
@@ -331,7 +331,7 @@ export function LandingPage({ onOpenAuth, limits }: LandingPageProps) {
 
       <footer className="border-t border-slate-200 bg-white">
         <div className="max-w-7xl mx-auto px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
-          <div>StatusPulse &middot; Website &amp; API Uptime Monitoring</div>
+          <div>PulseMonitor &middot; Website &amp; API Uptime Monitoring</div>
           <div className="flex items-center gap-6">
             <a href="#features" className="hover:text-slate-900 transition-colors">Features</a>
             <a href="#architecture" className="hover:text-slate-900 transition-colors">Architecture</a>

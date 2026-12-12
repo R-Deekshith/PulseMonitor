@@ -46,13 +46,13 @@ export function AuthView({ initialMode, onBack }: AuthViewProps) {
           className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900 mb-6 cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>Back to StatusPulse</span>
+          <span>Back to PulseMonitor</span>
         </button>
 
         <div className="bg-white border border-slate-200 rounded-xl p-8">
           <div className="mb-6">
             <h1 className="font-display text-2xl font-bold text-slate-900">
-              {mode === 'signin' ? 'Sign in to StatusPulse' : 'Create your StatusPulse account'}
+              {mode === 'signin' ? 'Sign in to PulseMonitor' : 'Create your PulseMonitor account'}
             </h1>
             <p className="text-sm text-slate-600 mt-1.5">
               {mode === 'signin'
@@ -127,7 +127,7 @@ export function AuthView({ initialMode, onBack }: AuthViewProps) {
           <div className="mt-6 pt-5 border-t border-slate-200 flex items-start gap-2.5 text-xs text-slate-500">
             <ShieldCheck className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
             <p className="leading-relaxed">
-              StatusPulse uses verified Google authentication via Firebase. Session tokens remain strictly isolated to your account resources.
+              PulseMonitor uses verified Google authentication via Firebase. Session tokens remain strictly isolated to your account resources.
             </p>
           </div>
         </div>

@@ -142,7 +142,7 @@ export function PublicStatusPageView({
             className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back to StatusPulse</span>
+            <span>Back to PulseMonitor</span>
           </button>
         </div>
       </div>
@@ -169,10 +169,10 @@ export function PublicStatusPageView({
               type="button"
               onClick={onExitPublic}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50 hover:text-slate-900 cursor-pointer"
-              aria-label="Back to StatusPulse"
+              aria-label="Back to PulseMonitor"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Back to StatusPulse</span>
+              <span>Back to PulseMonitor</span>
             </button>
           </div>
         </div>

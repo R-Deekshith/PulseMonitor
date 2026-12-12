@@ -35,7 +35,7 @@ function hydrateProfile(raw: Record<string, unknown>): UserProfile {
   return {
     uid: String(raw.uid),
     email: String(raw.email || ''),
-    displayName: String(raw.displayName || 'StatusPulse User'),
+    displayName: String(raw.displayName || 'PulseMonitor User'),
     plan: 'free',
     monitorLimit: Number(raw.monitorLimit || 10),
     createdAt: toDate(raw.createdAt as string | null),

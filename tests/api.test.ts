@@ -393,7 +393,7 @@ test('Public subscriber lifecycle, confirmation expiry, outage/recovery emails, 
   const prevKey = process.env['RESEND_API_KEY'];
   const prevFrom = process.env['EMAIL_FROM'];
   process.env['RESEND_API_KEY'] = 're_test_subscriber_key';
-  process.env['EMAIL_FROM'] = 'StatusPulse <alerts@statuspulse.test>';
+  process.env['EMAIL_FROM'] = 'PulseMonitor <alerts@statuspulse.test>';
 
   const store = new MemoryStatusPulseStore();
   const mockEmailFetch: typeof fetch = async (_input, init) => {
@@ -674,7 +674,7 @@ test('Subscriber email failure honesty, rate limiting, CORS hardening, JSON 404,
   const prevKey = process.env['RESEND_API_KEY'];
   const prevFrom = process.env['EMAIL_FROM'];
   process.env['RESEND_API_KEY'] = 're_test_key';
-  process.env['EMAIL_FROM'] = 'StatusPulse <alerts@statuspulse.test>';
+  process.env['EMAIL_FROM'] = 'PulseMonitor <alerts@statuspulse.test>';
 
   const store = new MemoryStatusPulseStore();
   let simulateResendDown = false;

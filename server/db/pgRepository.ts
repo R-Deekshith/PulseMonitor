@@ -171,7 +171,7 @@ export class PgStatusPulseStore implements StatusPulseStore {
   ): Promise<UserProfileRecord> {
     const pool = this.requirePool();
     const safeEmail = (email || 'user@example.com').trim().slice(0, 254);
-    const safeName = (displayName || safeEmail.split('@')[0] || 'StatusPulse User').trim().slice(0, 100);
+    const safeName = (displayName || safeEmail.split('@')[0] || 'PulseMonitor User').trim().slice(0, 100);
     const boundedLimit = Math.min(Math.max(defaultMonitorLimit, 1), 100);
 
     const existing = await pool.query('SELECT * FROM users WHERE uid = $1', [uid]);
@@ -189,7 +189,7 @@ export class PgStatusPulseStore implements StatusPulseStore {
       [uid, safeEmail, safeName, boundedLimit],
     );
 
-    await this.logAuditEvent(uid, 'account.created', 'user', uid, `Created StatusPulse account for ${safeEmail}`);
+    await this.logAuditEvent(uid, 'account.created', 'user', uid, `Created PulseMonitor account for ${safeEmail}`);
     return mapUserRow(res.rows[0]);
   }
 
