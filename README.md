@@ -38,6 +38,8 @@ The Playwright public-site checks can be run with npm run test:e2e:public. Set P
 
 ## Deployment notes
 
+The production Cloudflare Worker is named `pulsemonitor-cron-trigger` and runs the scheduler every five minutes against the Render API. Keep its `BACKEND_URL` and `SCHEDULER_SECRET` aligned with the active Render service.
+
 The Render web service runs the Express backend. Keep its DATABASE_URL, SCHEDULER_SECRET, email configuration, and Cloudflare Worker scheduler settings aligned. The Cloudflare Worker must continue calling the backend's /api/scheduler/run endpoint with the matching scheduler secret.
 
 Webhook consumers can migrate to X-PulseMonitor-Signature; the backend continues sending the legacy X-StatusPulse-Signature header during the transition for compatibility. Both headers carry the same HMAC-SHA256 signature.
