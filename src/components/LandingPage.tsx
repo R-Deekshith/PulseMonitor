@@ -90,7 +90,8 @@ export function LandingPage({ onOpenAuth, limits }: LandingPageProps) {
               <div className="h-full min-h-[280px] rounded-xl overflow-hidden border border-slate-200 bg-slate-900">
                 {!heroImgError ? (
                   <img
-                    src="/src/assets/images/hero_infrastructure_datacenter_1796878037421.jpg"
+                    src="/hero-infrastructure.webp"
+                    fetchPriority="high"
                     alt="Modern server infrastructure corridor monitored by StatusPulse"
                     referrerPolicy="no-referrer"
                     onError={() => setHeroImgError(true)}
@@ -175,7 +176,7 @@ export function LandingPage({ onOpenAuth, limits }: LandingPageProps) {
                 <div className="aspect-[4/3] bg-slate-100 border-b border-slate-200 overflow-hidden">
                   {!hwImgError ? (
                     <img
-                      src="/src/assets/images/network_telemetry_hardware_1796878038908.jpg"
+                      src="/network-telemetry.webp"
                       alt="Precision network switch telemetry hardware"
                       referrerPolicy="no-referrer"
                       onError={() => setHwImgError(true)}
@@ -213,7 +214,7 @@ export function LandingPage({ onOpenAuth, limits }: LandingPageProps) {
                   04. Resend &amp; Signed Webhooks
                 </h3>
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  Dispatches outage and recovery alerts via Resend transactional email and HMAC-SHA256 signed webhooks with bounded retries and delivery logs.
+                  Dispatches outage and recovery alerts via Resend transactional email and webhooks with optional HMAC-SHA256 signing, bounded retries, and delivery logs.
                 </p>
               </div>
 
@@ -277,7 +278,7 @@ export function LandingPage({ onOpenAuth, limits }: LandingPageProps) {
                 <div>React SPA (Cloudflare Pages) &rarr; HTTPS REST API</div>
                 <div>Node.js + Express Engine (Render) &rarr; SSRF-Safe HTTP Probes</div>
                 <div>Cloudflare Workers Cron (*/5 * * * *) &rarr; Authenticated Trigger</div>
-                <div>Resend + HMAC Webhooks &rarr; Down &amp; Recovery Alerts</div>
+                <div>Resend + Webhooks &rarr; Down &amp; Recovery Alerts</div>
               </div>
             </div>
 
@@ -309,7 +310,7 @@ export function LandingPage({ onOpenAuth, limits }: LandingPageProps) {
                   </li>
                   <li className="flex items-center gap-2.5">
                     <Check className="w-4 h-4 text-emerald-700 shrink-0" />
-                    <span>Email (Resend) &amp; HMAC-signed webhook notifications</span>
+                    <span>Email (Resend) &amp; webhooks (optional HMAC signing)</span>
                   </li>
                 </ul>
                 <button

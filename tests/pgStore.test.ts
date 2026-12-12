@@ -7,7 +7,7 @@ import { runSqlMigrations } from '../server/db/migrate.ts';
 import { PgStatusPulseStore } from '../server/db/pgRepository.ts';
 import { createPoolFromUrl } from '../server/db/pool.ts';
 
-test('001_initial_schema.sql and 002_subscriber_verification_and_deliveries.sql define required tables and indexes', async () => {
+test('001–003 SQL migrations define the required schema and database access controls', async () => {
   const schema001Path = path.resolve(process.cwd(), 'db/migrations/001_initial_schema.sql');
   const sql001 = await fs.readFile(schema001Path, 'utf8');
 
@@ -46,6 +46,19 @@ test('001_initial_schema.sql and 002_subscriber_verification_and_deliveries.sql 
 
   for (const token of required002Tokens) {
     assert.ok(sql002.includes(token), `Expected 002 migration SQL to contain "${token}"`);
+  }
+
+  const schema003Path = path.resolve(process.cwd(), 'db/migrations/003_restrict_data_api_access.sql');
+  const sql003 = await fs.readFile(schema003Path, 'utf8');
+  const required003Tokens = [
+    'REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public',
+    'REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public',
+    'ALTER DEFAULT PRIVILEGES IN SCHEMA public',
+    'ENABLE ROW LEVEL SECURITY',
+  ];
+
+  for (const token of required003Tokens) {
+    assert.ok(sql003.includes(token), `Expected 003 migration SQL to contain \"${token}\"`);
   }
 });
 
@@ -167,6 +180,34 @@ test('Live PostgreSQL integration test (executes when DATABASE_URL is configured
     const store = new PgStatusPulseStore(pool);
     const health = await store.checkHealth();
     assert.equal(health.connected, true);
+
+    const requiredTables = [
+      'schema_migrations', 'users', 'monitors', 'monitor_checks', 'incidents',
+      'incident_events', 'alert_channels', 'notification_deliveries', 'status_pages',
+      'status_page_monitors', 'subscribers', 'audit_logs', 'scheduler_runs',
+      'subscriber_notification_deliveries',
+    ];
+    const tableResult = await pool.query<{ table_name: string; rls_enabled: boolean }>(
+      `SELECT c.relname AS table_name, c.relrowsecurity AS rls_enabled
+       FROM pg_class c
+       JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relname = ANY($1::text[])`,
+      [requiredTables],
+    );
+    assert.equal(tableResult.rows.length, requiredTables.length, 'All required database tables must exist');
+    for (const row of tableResult.rows) {
+      assert.equal(row.rls_enabled, true, `RLS must be enabled on ${row.table_name}`);
+    }
+
+    const browserGrants = await pool.query(
+      `SELECT table_name, grantee
+       FROM information_schema.role_table_grants
+       WHERE table_schema = 'public'
+         AND table_name = ANY($1::text[])
+         AND grantee IN ('anon', 'authenticated', 'PUBLIC')`,
+      [requiredTables],
+    );
+    assert.equal(browserGrants.rows.length, 0, 'Browser-facing Supabase roles must not have direct table grants');
   } finally {
     await pool.end();
   }

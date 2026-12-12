@@ -12,7 +12,10 @@
     "lint": "tsc --noEmit",
     "test": "tsx --test tests/monitorEngine.test.ts tests/api.test.ts tests/pgStore.test.ts",
     "db:migrate": "tsx server/db/migrate.ts",
-    "db:migrate-firestore": "tsx scripts/migrate-firestore-to-postgres.ts"
+    "db:migrate-firestore": "tsx scripts/migrate-firestore-to-postgres.ts",
+    "test:e2e": "playwright test",
+    "test:e2e:public": "playwright test --project=chromium-public",
+    "test:e2e:auth": "node scripts/run-authenticated-playwright.mjs"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
@@ -33,6 +36,8 @@
     "vite": "^8.3.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
+    "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
@@ -40,7 +45,6 @@
     "esbuild": "^0.28.2",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
-    "typescript": "^7.0.2",
-    "@types/express": "^4.17.21"
+    "typescript": "^7.0.2"
   }
 }

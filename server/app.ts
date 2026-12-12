@@ -116,6 +116,19 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   };
 
   app.set('trust proxy', 1);
+
+  // Baseline browser security headers for API and static application responses.
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    if (req.secure || req.headers['x-forwarded-proto'] === 'https') {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+    next();
+  });
+
   app.use(express.json({ limit: '100kb' }));
 
   // Secure CORS policy for /api/* routes (never trust spoofable x-forwarded-host or wildcard origins)
