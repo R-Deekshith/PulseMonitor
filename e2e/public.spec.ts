@@ -70,6 +70,9 @@ test.describe('StatusPulse public website', () => {
     expect(response.headers()['referrer-policy']).toBe('strict-origin-when-cross-origin');
     expect(response.headers()['permissions-policy']).toContain('camera=()');
     expect(response.headers()['strict-transport-security']).toContain('max-age=31536000');
+    expect(response.headers()['content-security-policy']).toContain("default-src 'self'");
+    expect(response.headers()['x-powered-by']).toBeUndefined();
+    expect(response.headers()['cache-control']).toContain('no-store');
   });
 
   test('robots.txt is valid and excludes API endpoints', async ({ request }) => {
@@ -88,6 +91,8 @@ test.describe('StatusPulse public website', () => {
     const body = await response.json();
     expect(body).toHaveProperty('capabilities');
     expect(body).toHaveProperty('limits');
+    expect(response.headers()['cache-control']).toContain('no-store');
+    expect(response.headers()['x-powered-by']).toBeUndefined();
     for (const key of ['databaseConfigured', 'databaseConnected', 'resendConfigured', 'schedulerSecretConfigured', 'webhookSigningConfigured']) {
       expect(typeof body.capabilities[key]).toBe('boolean');
     }

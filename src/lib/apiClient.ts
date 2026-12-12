@@ -1,4 +1,3 @@
-import { authFetch } from './firebase.ts';
 import type {
   AlertChannel,
   AuditLogEntry,
@@ -12,6 +11,11 @@ import type {
   StatusPageConfig,
   UserProfile,
 } from '../types/statuspulse.ts';
+
+async function authenticatedFetch(input: string, init: RequestInit = {}): Promise<Response> {
+  const { authFetch } = await import('./firebase.ts');
+  return authFetch(input, init);
+}
 
 function toDate(val: string | null | undefined): Date | null {
   if (!val) return null;
@@ -163,13 +167,13 @@ function hydrateAuditLog(raw: Record<string, unknown>): AuditLogEntry {
 }
 
 export async function fetchMyProfile(): Promise<UserProfile> {
-  const resp = await authFetch('/api/me');
+  const resp = await authenticatedFetch('/api/me');
   const data = await parseJsonOrThrow<{ profile: Record<string, unknown> }>(resp, 'Failed to load profile.');
   return hydrateProfile(data.profile);
 }
 
 export async function updateMyDisplayName(displayName: string): Promise<UserProfile> {
-  const resp = await authFetch('/api/me', {
+  const resp = await authenticatedFetch('/api/me', {
     method: 'PATCH',
     body: JSON.stringify({ displayName }),
   });
@@ -178,7 +182,7 @@ export async function updateMyDisplayName(displayName: string): Promise<UserProf
 }
 
 export async function listMonitors(): Promise<Monitor[]> {
-  const resp = await authFetch('/api/monitors');
+  const resp = await authenticatedFetch('/api/monitors');
   const data = await parseJsonOrThrow<{ monitors: Record<string, unknown>[] }>(resp, 'Failed to load monitors.');
   return data.monitors.map(hydrateMonitor);
 }
@@ -194,7 +198,7 @@ export async function createMonitor(input: {
   failureThreshold: number;
   recoveryThreshold: number;
 }): Promise<Monitor> {
-  const resp = await authFetch('/api/monitors', {
+  const resp = await authenticatedFetch('/api/monitors', {
     method: 'POST',
     body: JSON.stringify(input),
   });
@@ -216,7 +220,7 @@ export async function updateMonitor(
     recoveryThreshold: number;
   },
 ): Promise<Monitor> {
-  const resp = await authFetch(`/api/monitors/${encodeURIComponent(monitorId)}`, {
+  const resp = await authenticatedFetch(`/api/monitors/${encodeURIComponent(monitorId)}`, {
     method: 'PATCH',
     body: JSON.stringify(input),
   });
@@ -226,7 +230,7 @@ export async function updateMonitor(
 
 export async function setMonitorPaused(monitorId: string, paused: boolean): Promise<Monitor> {
   const action = paused ? 'pause' : 'resume';
-  const resp = await authFetch(`/api/monitors/${encodeURIComponent(monitorId)}/${action}`, {
+  const resp = await authenticatedFetch(`/api/monitors/${encodeURIComponent(monitorId)}/${action}`, {
     method: 'POST',
   });
   const data = await parseJsonOrThrow<{ monitor: Record<string, unknown> }>(resp, 'Failed to update monitor state.');
@@ -234,21 +238,21 @@ export async function setMonitorPaused(monitorId: string, paused: boolean): Prom
 }
 
 export async function deleteMonitor(monitorId: string): Promise<void> {
-  const resp = await authFetch(`/api/monitors/${encodeURIComponent(monitorId)}`, {
+  const resp = await authenticatedFetch(`/api/monitors/${encodeURIComponent(monitorId)}`, {
     method: 'DELETE',
   });
   await parseJsonOrThrow<{ deleted: boolean }>(resp, 'Failed to delete monitor.');
 }
 
 export async function runMonitorCheck(monitorId: string): Promise<void> {
-  const resp = await authFetch(`/api/monitors/${encodeURIComponent(monitorId)}/check`, {
+  const resp = await authenticatedFetch(`/api/monitors/${encodeURIComponent(monitorId)}/check`, {
     method: 'POST',
   });
   await parseJsonOrThrow<Record<string, unknown>>(resp, 'Failed to run monitor check.');
 }
 
 export async function runDueMonitorChecks(): Promise<Monitor[]> {
-  const resp = await authFetch('/api/monitors/run-due', {
+  const resp = await authenticatedFetch('/api/monitors/run-due', {
     method: 'POST',
   });
   const data = await parseJsonOrThrow<{ monitors: Record<string, unknown>[] }>(resp, 'Failed to run monitor checks.');
@@ -256,19 +260,19 @@ export async function runDueMonitorChecks(): Promise<Monitor[]> {
 }
 
 export async function listMonitorChecks(monitorId: string, limit = 250): Promise<MonitorCheck[]> {
-  const resp = await authFetch(`/api/monitors/${encodeURIComponent(monitorId)}/checks?limit=${limit}`);
+  const resp = await authenticatedFetch(`/api/monitors/${encodeURIComponent(monitorId)}/checks?limit=${limit}`);
   const data = await parseJsonOrThrow<{ checks: Record<string, unknown>[] }>(resp, 'Failed to load check history.');
   return data.checks.map(hydrateCheck);
 }
 
 export async function listIncidents(): Promise<Incident[]> {
-  const resp = await authFetch('/api/incidents');
+  const resp = await authenticatedFetch('/api/incidents');
   const data = await parseJsonOrThrow<{ incidents: Record<string, unknown>[] }>(resp, 'Failed to load incidents.');
   return data.incidents.map(hydrateIncident);
 }
 
 export async function addIncidentEvent(incidentId: string, message: string): Promise<Incident> {
-  const resp = await authFetch(`/api/incidents/${encodeURIComponent(incidentId)}/events`, {
+  const resp = await authenticatedFetch(`/api/incidents/${encodeURIComponent(incidentId)}/events`, {
     method: 'POST',
     body: JSON.stringify({ message }),
   });
@@ -277,7 +281,7 @@ export async function addIncidentEvent(incidentId: string, message: string): Pro
 }
 
 export async function resolveIncident(incidentId: string): Promise<Incident> {
-  const resp = await authFetch(`/api/incidents/${encodeURIComponent(incidentId)}/resolve`, {
+  const resp = await authenticatedFetch(`/api/incidents/${encodeURIComponent(incidentId)}/resolve`, {
     method: 'POST',
   });
   const data = await parseJsonOrThrow<{ incident: Record<string, unknown> }>(resp, 'Failed to resolve incident.');
@@ -285,7 +289,7 @@ export async function resolveIncident(incidentId: string): Promise<Incident> {
 }
 
 export async function listAlertChannels(): Promise<AlertChannel[]> {
-  const resp = await authFetch('/api/alert-channels');
+  const resp = await authenticatedFetch('/api/alert-channels');
   const data = await parseJsonOrThrow<{ channels: Record<string, unknown>[] }>(resp, 'Failed to load alert channels.');
   return data.channels.map(hydrateChannel);
 }
@@ -297,7 +301,7 @@ export async function createAlertChannel(input: {
   notifyDown: boolean;
   notifyRecovery: boolean;
 }): Promise<AlertChannel> {
-  const resp = await authFetch('/api/alert-channels', {
+  const resp = await authenticatedFetch('/api/alert-channels', {
     method: 'POST',
     body: JSON.stringify(input),
   });
@@ -306,7 +310,7 @@ export async function createAlertChannel(input: {
 }
 
 export async function toggleAlertChannel(channelId: string, enabled: boolean): Promise<AlertChannel> {
-  const resp = await authFetch(`/api/alert-channels/${encodeURIComponent(channelId)}`, {
+  const resp = await authenticatedFetch(`/api/alert-channels/${encodeURIComponent(channelId)}`, {
     method: 'PATCH',
     body: JSON.stringify({ enabled }),
   });
@@ -315,14 +319,14 @@ export async function toggleAlertChannel(channelId: string, enabled: boolean): P
 }
 
 export async function deleteAlertChannel(channelId: string): Promise<void> {
-  const resp = await authFetch(`/api/alert-channels/${encodeURIComponent(channelId)}`, {
+  const resp = await authenticatedFetch(`/api/alert-channels/${encodeURIComponent(channelId)}`, {
     method: 'DELETE',
   });
   await parseJsonOrThrow<{ deleted: boolean }>(resp, 'Failed to delete alert channel.');
 }
 
 export async function testAlertChannel(channelId: string): Promise<NotificationDelivery> {
-  const resp = await authFetch(`/api/alert-channels/${encodeURIComponent(channelId)}/test`, {
+  const resp = await authenticatedFetch(`/api/alert-channels/${encodeURIComponent(channelId)}/test`, {
     method: 'POST',
     body: JSON.stringify({ originUrl: window.location.origin }),
   });
@@ -331,7 +335,7 @@ export async function testAlertChannel(channelId: string): Promise<NotificationD
 }
 
 export async function listNotificationDeliveries(): Promise<NotificationDelivery[]> {
-  const resp = await authFetch('/api/notifications/deliveries');
+  const resp = await authenticatedFetch('/api/notifications/deliveries');
   const data = await parseJsonOrThrow<{ deliveries: Record<string, unknown>[] }>(
     resp,
     'Failed to load delivery history.',
@@ -340,7 +344,7 @@ export async function listNotificationDeliveries(): Promise<NotificationDelivery
 }
 
 export async function listStatusPages(): Promise<StatusPageConfig[]> {
-  const resp = await authFetch('/api/status-pages');
+  const resp = await authenticatedFetch('/api/status-pages');
   const data = await parseJsonOrThrow<{ pages: Record<string, unknown>[] }>(resp, 'Failed to load status pages.');
   return data.pages.map(hydrateStatusPage);
 }
@@ -357,7 +361,7 @@ export async function saveStatusPage(input: {
     ? `/api/status-pages/${encodeURIComponent(input.existingId)}`
     : '/api/status-pages';
   const method = input.existingId ? 'PATCH' : 'POST';
-  const resp = await authFetch(endpoint, {
+  const resp = await authenticatedFetch(endpoint, {
     method,
     body: JSON.stringify({
       slug: input.slug,
@@ -372,20 +376,20 @@ export async function saveStatusPage(input: {
 }
 
 export async function deleteStatusPage(pageId: string): Promise<void> {
-  const resp = await authFetch(`/api/status-pages/${encodeURIComponent(pageId)}`, {
+  const resp = await authenticatedFetch(`/api/status-pages/${encodeURIComponent(pageId)}`, {
     method: 'DELETE',
   });
   await parseJsonOrThrow<{ deleted: boolean }>(resp, 'Failed to delete status page.');
 }
 
 export async function listAuditLogs(): Promise<AuditLogEntry[]> {
-  const resp = await authFetch('/api/audit-logs');
+  const resp = await authenticatedFetch('/api/audit-logs');
   const data = await parseJsonOrThrow<{ auditLogs: Record<string, unknown>[] }>(resp, 'Failed to load audit logs.');
   return data.auditLogs.map(hydrateAuditLog);
 }
 
 export async function runRetentionCleanup(): Promise<number> {
-  const resp = await authFetch('/api/retention/cleanup', { method: 'POST' });
+  const resp = await authenticatedFetch('/api/retention/cleanup', { method: 'POST' });
   const data = await parseJsonOrThrow<{ removed: number }>(resp, 'Retention cleanup failed.');
   return Number(data.removed || 0);
 }

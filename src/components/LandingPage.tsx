@@ -87,18 +87,21 @@ export function LandingPage({ onOpenAuth, limits }: LandingPageProps) {
             </div>
 
             <div className="lg:col-span-6">
-              <div className="h-full min-h-[280px] rounded-xl overflow-hidden border border-slate-200 bg-slate-900">
+              <div className="h-full min-h-[220px] lg:min-h-[280px] rounded-xl overflow-hidden border border-slate-200 bg-slate-900">
                 {!heroImgError ? (
                   <img
                     src="/hero-infrastructure.webp"
                     fetchPriority="high"
+                    decoding="sync"
+                    width={720}
+                    height={403}
                     alt="Modern server infrastructure corridor monitored by StatusPulse"
                     referrerPolicy="no-referrer"
                     onError={() => setHeroImgError(true)}
                     className="w-full h-full object-cover"
                   />
                 ) : (
-                  <div className="w-full h-full min-h-[280px] flex flex-col items-center justify-center p-8 text-slate-300 bg-gradient-to-br from-slate-900 to-slate-800">
+                  <div className="w-full h-full min-h-[220px] lg:min-h-[280px] flex flex-col items-center justify-center p-8 text-slate-300 bg-gradient-to-br from-slate-900 to-slate-800">
                     <Server className="w-10 h-10 mb-3 text-blue-400" />
                     <p className="text-sm font-medium">StatusPulse Monitoring Infrastructure</p>
                   </div>

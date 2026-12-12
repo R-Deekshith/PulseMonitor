@@ -13,10 +13,14 @@ import {
   X,
 } from 'lucide-react';
 import { listMonitorChecks } from '../lib/apiClient.ts';
-import { authFetch } from '../lib/firebase.ts';
 import { calculateWindowStats, formatRelativeTime } from '../lib/metrics.ts';
 import type { HttpMethod, Monitor, MonitorCheck, MonitorType, PlanLimits } from '../types/statuspulse.ts';
 import { StatusText } from './StatusText.tsx';
+
+async function authenticatedFetch(input: string, init: RequestInit = {}): Promise<Response> {
+  const { authFetch } = await import('../lib/firebase.ts');
+  return authFetch(input, init);
+}
 
 interface MonitorsViewProps {
   uid: string;
@@ -207,7 +211,7 @@ export function MonitorsView({
     setSaving(true);
     try {
       // Server-side SSRF & DNS validation before persisting
-      const valResp = await authFetch('/api/monitors/validate-url', {
+      const valResp = await authenticatedFetch('/api/monitors/validate-url', {
         method: 'POST',
         body: JSON.stringify({ url: url.trim() }),
       });

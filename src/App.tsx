@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import type { User } from 'firebase/auth';
 import {
   Activity,
   AlertTriangle,
@@ -10,15 +10,16 @@ import {
   Settings,
   X,
 } from 'lucide-react';
-import { AuthView } from './components/AuthView.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
-import { IncidentsView } from './components/IncidentsView.tsx';
 import { LandingPage } from './components/LandingPage.tsx';
-import { MonitorsView } from './components/MonitorsView.tsx';
-import { OverviewView } from './components/OverviewView.tsx';
-import { PublicStatusPageView } from './components/PublicStatusPageView.tsx';
-import { SettingsView } from './components/SettingsView.tsx';
-import { StatusPagesView } from './components/StatusPagesView.tsx';
+
+const AuthView = lazy(() => import('./components/AuthView.tsx').then((module) => ({ default: module.AuthView })));
+const IncidentsView = lazy(() => import('./components/IncidentsView.tsx').then((module) => ({ default: module.IncidentsView })));
+const MonitorsView = lazy(() => import('./components/MonitorsView.tsx').then((module) => ({ default: module.MonitorsView })));
+const OverviewView = lazy(() => import('./components/OverviewView.tsx').then((module) => ({ default: module.OverviewView })));
+const PublicStatusPageView = lazy(() => import('./components/PublicStatusPageView.tsx').then((module) => ({ default: module.PublicStatusPageView })));
+const SettingsView = lazy(() => import('./components/SettingsView.tsx').then((module) => ({ default: module.SettingsView })));
+const StatusPagesView = lazy(() => import('./components/StatusPagesView.tsx').then((module) => ({ default: module.StatusPagesView })));
 import {
   addIncidentEvent,
   confirmSubscriberToken,
@@ -46,7 +47,6 @@ import {
   updateMonitor,
   updateMyDisplayName,
 } from './lib/apiClient.ts';
-import { auth, logOut } from './lib/firebase.ts';
 import type {
   AlertChannel,
   AuditLogEntry,
@@ -191,7 +191,7 @@ function StatusPulseApp() {
     confirmToken: string | null;
     unsubscribeToken: string | null;
   }>(() => getInitialSubscriberTokens());
-  const [authReady, setAuthReady] = useState(false);
+  const [authReady, setAuthReady] = useState(true);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authScreenMode, setAuthScreenMode] = useState<'none' | 'signin' | 'signup'>('none');
 
@@ -226,16 +226,31 @@ function StatusPulseApp() {
       .catch(() => undefined);
   }, []);
 
-  // Subscribe to Firebase Auth state
+  // Load Firebase Auth after the public landing page can render.
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (user) => {
-      setFirebaseUser(user);
-      setAuthReady(true);
-      if (user) {
-        setAuthScreenMode('none');
-      }
-    });
-    return unsub;
+    let active = true;
+    let unsubscribe: (() => void) | undefined;
+
+    const authInitTimer = window.setTimeout(() => {
+      void Promise.all([import('firebase/auth'), import('./lib/firebase.ts')])
+        .then(([firebaseAuth, firebase]) => {
+          if (!active) return;
+          unsubscribe = firebaseAuth.onAuthStateChanged(firebase.auth, (user) => {
+            setFirebaseUser(user);
+            setAuthReady(true);
+            if (user) setAuthScreenMode('none');
+          });
+        })
+        .catch(() => {
+          if (active) setAuthReady(true);
+        });
+    }, 1500);
+
+    return () => {
+      active = false;
+      window.clearTimeout(authInitTimer);
+      unsubscribe?.();
+    };
   }, []);
 
   // Keep the rendered view in sync with browser Back / Forward navigation.
@@ -461,7 +476,7 @@ function StatusPulseApp() {
           </div>
           <button
             type="button"
-            onClick={() => logOut()}
+            onClick={() => { void import('./lib/firebase.ts').then(({ logOut }) => logOut()).catch(() => setBannerError('Unable to sign out. Please try again.')); }}
             className="w-full flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" />
@@ -633,7 +648,9 @@ function StatusPulseApp() {
 export default function App() {
   return (
     <ErrorBoundary>
-      <StatusPulseApp />
+      <Suspense fallback={<div className="min-h-screen bg-slate-50 flex items-center justify-center text-sm text-slate-600">Loading StatusPulse...</div>}>
+        <StatusPulseApp />
+      </Suspense>
     </ErrorBoundary>
   );
 }

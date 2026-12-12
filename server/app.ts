@@ -105,6 +105,7 @@ export interface CreateApiAppOptions {
 
 export function createApiApp(options: CreateApiAppOptions = {}) {
   const app = express();
+  app.disable('x-powered-by');
   const config = getAppConfig();
   const store = options.store || new PgStatusPulseStore();
   const scheduler = new MonitorScheduler(store);
@@ -123,6 +124,24 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader(
+      'Content-Security-Policy',
+      [
+        "default-src 'self'",
+        "base-uri 'self'",
+        "object-src 'none'",
+        "frame-ancestors 'none'",
+        "form-action 'self' https://accounts.google.com",
+        "script-src 'self' https://apis.google.com https://accounts.google.com https://www.gstatic.com https://www.google.com",
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+        "font-src 'self' https://fonts.gstatic.com data:",
+        "img-src 'self' data: blob: https://lh3.googleusercontent.com https://www.gstatic.com",
+        "connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firebaseinstallations.googleapis.com https://firebaseremoteconfig.googleapis.com https://firebaseappcheck.googleapis.com https://www.googleapis.com https://oauth2.googleapis.com https://accounts.google.com https://www.google.com https://recaptcha.google.com https://gen-lang-client-0639867987.firebaseapp.com",
+        "frame-src 'self' https://gen-lang-client-0639867987.firebaseapp.com https://accounts.google.com https://www.google.com https://recaptcha.google.com",
+        "worker-src 'self' blob:",
+        'upgrade-insecure-requests',
+      ].join('; '),
+    );
     if (req.secure || req.headers['x-forwarded-proto'] === 'https') {
       res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     }
@@ -133,6 +152,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
   // Secure CORS policy for /api/* routes (never trust spoofable x-forwarded-host or wildcard origins)
   app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('Cache-Control', 'no-store');
     const origin = req.headers.origin;
     const hostHeader = typeof req.headers.host === 'string' ? req.headers.host.trim() : '';
     const isSameHost =
