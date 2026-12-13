@@ -12,6 +12,7 @@ PulseMonitor checks configured websites and REST endpoints on a recurring schedu
 - **Database:** Supabase-hosted PostgreSQL through the pg driver and versioned SQL migrations.
 - **Scheduling:** PostgreSQL-backed scheduler, invoked every five minutes by a Cloudflare Worker Cron trigger.
 - **Notifications:** Resend email delivery and signed outbound webhooks.
+- **Error monitoring:** Sentry for browser and backend error reporting (when the two DSNs are configured).
 
 ## Main capabilities
 

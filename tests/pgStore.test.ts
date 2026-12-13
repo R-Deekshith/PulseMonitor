@@ -7,7 +7,7 @@ import { runSqlMigrations } from '../server/db/migrate.ts';
 import { PgPulseMonitorStore } from '../server/db/pgRepository.ts';
 import { createPoolFromUrl } from '../server/db/pool.ts';
 
-test('001–003 SQL migrations define the required schema and database access controls', async () => {
+test('001–004 SQL migrations define the required schema, access controls, and foreign-key indexes', async () => {
   const schema001Path = path.resolve(process.cwd(), 'db/migrations/001_initial_schema.sql');
   const sql001 = await fs.readFile(schema001Path, 'utf8');
 
@@ -59,6 +59,17 @@ test('001–003 SQL migrations define the required schema and database access co
 
   for (const token of required003Tokens) {
     assert.ok(sql003.includes(token), `Expected 003 migration SQL to contain \"${token}\"`);
+  }
+  const schema004Path = path.resolve(process.cwd(), 'db/migrations/004_index_foreign_keys.sql');
+  const sql004 = await fs.readFile(schema004Path, 'utf8');
+  const required004Tokens = [
+    'idx_notification_deliveries_channel_id',
+    'idx_notification_deliveries_incident_id',
+    'idx_status_page_monitors_monitor_id',
+    'idx_subscriber_notification_deliveries_incident_id',
+  ];
+  for (const token of required004Tokens) {
+    assert.ok(sql004.includes(token), `Expected 004 migration SQL to contain \"${token}\"`);
   }
 });
 

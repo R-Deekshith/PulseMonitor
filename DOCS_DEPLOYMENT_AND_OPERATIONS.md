@@ -115,7 +115,11 @@ To safely copy any existing Firestore records into Supabase PostgreSQL:
 
 ---
 
-## 6. Database Backup, Retention & Restore (PostgreSQL)
+## 6. Error Monitoring (Sentry)
+
+The application initializes Sentry before backend modules load and initializes the browser SDK before React. Configure the PulseMonitor Backend DSN as `SENTRY_DSN` and the PulseMonitor Frontend DSN as `VITE_SENTRY_DSN` in Render. Personal data collection is disabled by default; session replay is not enabled. Production tracing is sampled at 5%. HTTP 5xx route failures are explicitly captured; validation and expected 4xx responses are not reported as application errors.
+
+## 7. Database Backup, Retention & Restore (PostgreSQL)
 
 1. **7-Day Raw Check Retention**: Run via **Settings -> Run 7-Day Retention Cleanup** (`POST /api/retention/cleanup`). Removes raw rows in `monitor_checks` older than `FREE_PLAN_RETENTION_DAYS` while preserving aggregated monitor counters and incident history.
 2. **Logical Backup (`pg_dump`)**:
