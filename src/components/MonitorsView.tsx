@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { listMonitorChecks } from '../lib/apiClient.ts';
 import { calculateWindowStats, formatRelativeTime } from '../lib/metrics.ts';
-import type { HttpMethod, Monitor, MonitorCheck, MonitorType, PlanLimits } from '../types/statuspulse.ts';
+import type { HttpMethod, Monitor, MonitorCheck, MonitorType, PlanLimits } from '../types/pulsemonitor.ts';
 import { StatusText } from './StatusText.tsx';
 
 async function authenticatedFetch(input: string, init: RequestInit = {}): Promise<Response> {

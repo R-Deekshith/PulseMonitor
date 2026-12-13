@@ -1,4 +1,4 @@
-import type { Monitor, MonitorCheck } from '../types/statuspulse.ts';
+import type { Monitor, MonitorCheck } from '../types/pulsemonitor.ts';
 
 export interface UptimeStats {
   totalChecks: number;

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { getAppConfig } from './config.ts';
-import type { StatusPulseStore, SubscriberDeliveryRecord } from './db/types.ts';
+import type { PulseMonitorStore, SubscriberDeliveryRecord } from './db/types.ts';
 import { runBoundedBatch } from './monitorEngine.ts';
 import { sendResendEmail, sendWebhookNotification, type SendEmailOptions } from './notifications.ts';
 import type { ValidateUrlOptions } from './ssrf.ts';
@@ -26,10 +26,14 @@ export function hashSubscriberToken(rawToken: string): string {
 
 export function resolvePublicAppBaseUrl(requestOriginOrHost?: string | null): string {
   const config = getAppConfig();
-  const candidates = [config.allowedOrigins[3], config.allowedOrigins[2], requestOriginOrHost];
+  const candidates = [config.frontendUrl, config.appUrl, requestOriginOrHost];
   for (const candidate of candidates) {
-    if (typeof candidate === 'string' && /^https?:\/\/[^/\s]+/i.test(candidate.trim())) {
-      return candidate.trim().replace(/\/+$/, '');
+    if (typeof candidate !== 'string' || !candidate.trim()) continue;
+    try {
+      const parsed = new URL(candidate.trim());
+      if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && !parsed.username && !parsed.password) return parsed.origin;
+    } catch {
+      // Ignore malformed or non-HTTP origins and try the next configured source.
     }
   }
   return `http://localhost:${config.port}`;
@@ -57,7 +61,7 @@ export async function dispatchChannelNotification(
     durationSeconds?: number | null;
     channel: DispatchChannelPayload;
   },
-  store: StatusPulseStore,
+  store: PulseMonitorStore,
   urlOpts: AlertDispatchOptions = {},
 ) {
   const safeName = String(params.monitorName || 'Monitored Service').slice(0, 120);
@@ -135,7 +139,7 @@ export async function dispatchAlertsForTransition(
     reason: string;
     durationSeconds: number | null;
   },
-  store: StatusPulseStore,
+  store: PulseMonitorStore,
   urlOpts: AlertDispatchOptions = {},
 ) {
   const channels = await store.getEnabledChannelsForEvent(params.ownerId, params.eventType);
@@ -172,7 +176,7 @@ export async function sendSubscriberConfirmationEmail(
     rawUnsubscribeToken: string;
     baseUrl: string;
   },
-  store: StatusPulseStore,
+  store: PulseMonitorStore,
   emailOptions: SendEmailOptions = {},
 ): Promise<SubscriberDeliveryRecord> {
   const safeTitle = String(params.statusPageTitle || 'Status Page').slice(0, 120);
@@ -227,7 +231,7 @@ export async function dispatchSubscriberAlertsForMonitorTransition(
     reason: string;
     durationSeconds: number | null;
   },
-  store: StatusPulseStore,
+  store: PulseMonitorStore,
   options: AlertDispatchOptions = {},
 ): Promise<SubscriberDeliveryRecord[]> {
   const targets = await store.listPublishedSubscriberTargetsForMonitor(

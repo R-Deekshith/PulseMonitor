@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ArrowRight, Check, Server, ShieldCheck } from 'lucide-react';
-import type { PlanLimits } from '../types/statuspulse.ts';
+import type { PlanLimits } from '../types/pulsemonitor.ts';
 
 interface LandingPageProps {
   onOpenAuth: (mode: 'signin' | 'signup') => void;

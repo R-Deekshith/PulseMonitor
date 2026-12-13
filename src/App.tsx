@@ -57,7 +57,7 @@ import type {
   ServerCapabilities,
   StatusPageConfig,
   UserProfile,
-} from './types/statuspulse.ts';
+} from './types/pulsemonitor.ts';
 
 type WorkspaceTab = 'overview' | 'monitors' | 'incidents' | 'status-pages' | 'settings';
 

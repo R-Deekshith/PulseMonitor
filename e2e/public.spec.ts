@@ -48,7 +48,7 @@ test.describe('PulseMonitor public website', () => {
     await page.goto('/');
     await page.getByRole('button', { name: 'Sign In' }).first().click();
     await expect(page.getByRole('heading', { name: 'Sign in to PulseMonitor' })).toBeVisible();
-    const configuredHost = new URL((process.env['PULSEMONITOR_E2E_BASE_URL'] || process.env['STATUSPULSE_E2E_BASE_URL']) || 'https://statuspulse-backend-zdap.onrender.com').hostname;
+    const configuredHost = new URL((process.env['PULSEMONITOR_E2E_BASE_URL'] || process.env['APP_URL'] || 'https://statuspulse-backend-zdap.onrender.com')).hostname;
     if (configuredHost === '127.0.0.1' || configuredHost === 'localhost') {
       // Firebase blocks local OAuth origins until explicitly added to authorized domains.
       await page.getByRole('button', { name: 'Continue with Google' }).click();

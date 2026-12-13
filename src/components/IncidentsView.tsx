@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { CheckCircle2, MessageSquarePlus, ShieldAlert } from 'lucide-react';
 import { formatDuration } from '../lib/metrics.ts';
-import type { Incident } from '../types/statuspulse.ts';
+import type { Incident } from '../types/pulsemonitor.ts';
 import { StatusText } from './StatusText.tsx';
 
 interface IncidentsViewProps {

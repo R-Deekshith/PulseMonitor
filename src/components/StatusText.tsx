@@ -1,5 +1,5 @@
 import { AlertCircle, CheckCircle2, Clock, PauseCircle, XCircle } from 'lucide-react';
-import type { MonitorStatus } from '../types/statuspulse.ts';
+import type { MonitorStatus } from '../types/pulsemonitor.ts';
 
 interface StatusTextProps {
   status: MonitorStatus | 'active' | 'resolved';

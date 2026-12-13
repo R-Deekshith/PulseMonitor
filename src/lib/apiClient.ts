@@ -10,7 +10,7 @@ import type {
   PublicStatusPageSnapshot,
   StatusPageConfig,
   UserProfile,
-} from '../types/statuspulse.ts';
+} from '../types/pulsemonitor.ts';
 
 async function authenticatedFetch(input: string, init: RequestInit = {}): Promise<Response> {
   const { authFetch } = await import('./firebase.ts');

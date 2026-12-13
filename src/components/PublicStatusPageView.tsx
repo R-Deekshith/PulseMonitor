@@ -7,7 +7,7 @@ import {
   unsubscribeSubscriberToken,
 } from '../lib/apiClient.ts';
 import { formatDuration } from '../lib/metrics.ts';
-import type { PublicStatusPageSnapshot } from '../types/statuspulse.ts';
+import type { PublicStatusPageSnapshot } from '../types/pulsemonitor.ts';
 import { StatusText } from './StatusText.tsx';
 
 interface PublicStatusPageViewProps {

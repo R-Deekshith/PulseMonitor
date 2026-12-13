@@ -73,13 +73,13 @@ test('sanitizeCustomHeaders strips sensitive authorization and hop-by-hop header
     Authorization: 'Bearer secret-token',
     Cookie: 'session=abc',
     Host: 'evil.com',
-    'X-Custom-Check': 'statuspulse',
+    'X-Custom-Check': 'pulsemonitor',
     Accept: 'application/json',
   });
   assert.equal(cleaned['Authorization'], undefined);
   assert.equal(cleaned['Cookie'], undefined);
   assert.equal(cleaned['Host'], undefined);
-  assert.equal(cleaned['X-Custom-Check'], 'statuspulse');
+  assert.equal(cleaned['X-Custom-Check'], 'pulsemonitor');
   assert.equal(cleaned['Accept'], 'application/json');
 });
 
@@ -154,6 +154,7 @@ test('executeHttpCheck performs real HTTP checks, detects HTTP errors, timeouts,
 test('sendWebhookNotification pins DNS IPs, blocks DNS rebinding & unsafe redirects, enforces timeouts/size limits, and signs payloads', async () => {
   let receivedHost = '';
   let receivedSig = '';
+  let receivedLegacySig = '';
   let receivedBody = '';
   let serverMode: 'ok' | 'redirect_metadata' | 'redirect_loop' | 'redirect_valid' | 'slow' | 'oversized' = 'ok';
   let localPort = 0;
@@ -165,7 +166,8 @@ test('sendWebhookNotification pins DNS IPs, blocks DNS rebinding & unsafe redire
     });
     req.on('end', () => {
       receivedHost = String(req.headers.host || '');
-      receivedSig = String(req.headers['x-statuspulse-signature'] || '');
+      receivedSig = String(req.headers['x-pulsemonitor-signature'] || '');
+      receivedLegacySig = String(req.headers['x-statuspulse-signature'] || '');
       receivedBody = raw;
 
       if (serverMode === 'ok') {
@@ -255,6 +257,7 @@ test('sendWebhookNotification pins DNS IPs, blocks DNS rebinding & unsafe redire
     const expectedSig =
       'sha256=' + crypto.createHmac('sha256', 'unit-test-hmac-secret').update(receivedBody).digest('hex');
     assert.equal(receivedSig, expectedSig);
+    assert.equal(receivedLegacySig, expectedSig, 'legacy webhook consumers keep working during migration');
 
     // 4. Redirect to metadata IP (169.254.169.254) is blocked before connecting
     serverMode = 'redirect_metadata';

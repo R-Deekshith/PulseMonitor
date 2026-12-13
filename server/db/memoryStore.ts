@@ -14,7 +14,7 @@ import type {
   PublishedSubscriberTarget,
   SchedulerRunRecord,
   StatusPageRecord,
-  StatusPulseStore,
+  PulseMonitorStore,
   SubscriberActionResult,
   SubscriberDeliveryRecord,
   SubscriberStatus,
@@ -47,7 +47,7 @@ export interface MemorySubscriberDeliveryEntry extends SubscriberDeliveryRecord 
  * when a live PostgreSQL DATABASE_URL is not injected into the test environment.
  * Never instantiated by server.ts or production code.
  */
-export class MemoryStatusPulseStore implements StatusPulseStore {
+export class MemoryPulseMonitorStore implements PulseMonitorStore {
   public users = new Map<string, UserProfileRecord>();
   public monitors = new Map<string, MonitorRecord>();
   public checks: MonitorCheckRecord[] = [];

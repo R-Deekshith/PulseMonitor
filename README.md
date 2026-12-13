@@ -34,7 +34,7 @@ The Vite development server and Express API are started by server.ts. Review .en
 
 Run npm run lint, npm run build, and npm test.
 
-The Playwright public-site checks can be run with npm run test:e2e:public. Set PULSEMONITOR_E2E_BASE_URL when targeting a different test or staging deployment. The legacy STATUSPULSE_E2E_BASE_URL variable remains accepted during the rename transition.
+The Playwright public-site checks can be run with npm run test:e2e:public. Set PULSEMONITOR_E2E_BASE_URL when targeting a different test or staging deployment. APP_URL is used as the fallback before the configured Render service URL.
 
 ## Deployment notes
 
@@ -42,8 +42,8 @@ The production Cloudflare Worker is named `pulsemonitor-cron-trigger` and runs t
 
 The Render web service runs the Express backend. Keep its DATABASE_URL, SCHEDULER_SECRET, email configuration, and Cloudflare Worker scheduler settings aligned. The Cloudflare Worker must continue calling the backend's /api/scheduler/run endpoint with the matching scheduler secret.
 
-Webhook consumers can migrate to X-PulseMonitor-Signature; the backend continues sending the legacy X-StatusPulse-Signature header during the transition for compatibility. Both headers carry the same HMAC-SHA256 signature.
+Webhook signatures use X-PulseMonitor-Signature (HMAC-SHA256). The legacy X-StatusPulse-Signature header is still emitted during the migration window so existing webhook consumers do not break; remove that compatibility header only after every consumer has migrated.
 
 ## Data and compatibility
 
-The rename does not require changing PostgreSQL tables, Firebase project identifiers, monitor records, user IDs, or existing internal store interfaces. Keep secrets in environment variables and preserve the existing database when deploying.
+The rename does not change PostgreSQL tables, Firebase project identifiers, monitor records, user IDs, or the deterministic Firestore migration-ID namespace. Internal store interfaces now use PulseMonitor naming. Keep secrets in environment variables and preserve the existing database when deploying.

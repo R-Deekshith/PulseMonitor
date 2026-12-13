@@ -1,6 +1,6 @@
 import { chromium, expect } from '@playwright/test';
 
-const baseURL = (process.env.PULSEMONITOR_E2E_BASE_URL || process.env.STATUSPULSE_E2E_BASE_URL) || 'https://statuspulse-backend-zdap.onrender.com';
+const baseURL = (process.env.PULSEMONITOR_E2E_BASE_URL || process.env.APP_URL || 'https://statuspulse-backend-zdap.onrender.com');
 const browser = await chromium.connectOverCDP('http://127.0.0.1:9223');
 const context = browser.contexts()[0];
 const page = context.pages()[0] || await context.newPage();

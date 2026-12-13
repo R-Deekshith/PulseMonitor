@@ -18,6 +18,8 @@ export function firestoreIdToUuid(firestoreId: string): string {
   if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(firestoreId)) {
     return firestoreId.toLowerCase();
   }
+  // Keep this historical namespace stable: changing it would generate different UUIDs
+  // for already-migrated Firestore records and could break idempotent imports.
   const hash = crypto.createHash('sha256').update(`statuspulse-firestore:${firestoreId}`).digest('hex');
   return [
     hash.slice(0, 8),

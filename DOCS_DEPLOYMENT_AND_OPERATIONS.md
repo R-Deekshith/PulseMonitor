@@ -24,7 +24,8 @@ Configure these in AI Studio Secrets, Render Environment Variables, or local `.e
 | `RESEND_API_KEY` | Resend Dashboard -> API Keys | Sends outage & recovery emails |
 | `EMAIL_FROM` | Verified sender domain in Resend (e.g. `alerts@yourdomain.com`) | Sender address for transactional emails |
 | `WEBHOOK_SIGNING_SECRET` | Generate via `openssl rand -hex 32` | Signs outbound webhook payloads with `X-PulseMonitor-Signature` |
-| `FRONTEND_URL` | Cloudflare Pages URL (if hosting frontend separately) | Allowed CORS origin for authenticated `/api/*` requests |
+| `APP_URL` | Canonical PulseMonitor application URL | Default origin for notification/status-page links and an allowed CORS origin |
+| `FRONTEND_URL` | Cloudflare Pages URL (if hosting frontend separately) | Preferred public origin for status-page and notification links; also allowed for CORS |
 | `FREE_PLAN_MAX_MONITORS` | Default `10` | Configurable monitor limit per user |
 | `FREE_PLAN_CHECK_INTERVAL_SECONDS` | Default `300` | Check interval (5 minutes) |
 | `FREE_PLAN_RETENTION_DAYS` | Default `7` | Raw check retention window |
@@ -91,7 +92,7 @@ To safely copy any existing Firestore records into Supabase PostgreSQL:
 3. **Build Command**: `npm install && npm run build`
 4. **Start Command**: `npm start` (`tsx server.ts`)
 5. **Health Check Path**: `/api/health`
-6. Add environment variables (`DATABASE_URL`, `DIRECT_URL`, `PGSSL=require`, `SCHEDULER_SECRET`, `RESEND_API_KEY`, `EMAIL_FROM`, `WEBHOOK_SIGNING_SECRET`, `FRONTEND_URL`, `NODE_ENV=production`).
+6. Add environment variables (`DATABASE_URL`, `DIRECT_URL`, `PGSSL=require`, `SCHEDULER_SECRET`, `RESEND_API_KEY`, `EMAIL_FROM`, `WEBHOOK_SIGNING_SECRET`, `APP_URL`, `FRONTEND_URL`, `NODE_ENV=production`).
 7. Verify `https://<your-render-app>.onrender.com/api/health` returns `"database":{"configured":true,"connected":true}`.
 
 ### B. Frontend on Cloudflare Pages (Optional Separate Static Host)
@@ -102,9 +103,8 @@ To safely copy any existing Firestore records into Supabase PostgreSQL:
 
 ### C. 5-Minute Cron Scheduler on Cloudflare Workers
 1. Install Wrangler: `npm install -g wrangler` and `wrangler login`.
-2. Inside `cloudflare-worker/`:
-   - `wrangler secret put BACKEND_URL` (your Render backend URL)
-   - `wrangler secret put SCHEDULER_SECRET` (must match `SCHEDULER_SECRET` on Render)
+2. Inside `cloudflare-worker/`, set `BACKEND_URL` in `wrangler.toml` to the active Render backend URL.
+   - Set `SCHEDULER_SECRET` with `wrangler secret put SCHEDULER_SECRET` (it must match the Render value).
 3. Deploy: `wrangler deploy`
 4. Every 5 minutes (`*/5 * * * *`), Cloudflare triggers `POST /api/scheduler/run`, which loads due monitors directly from Supabase PostgreSQL, executes checks, records check history, opens/resolves incidents, and sends Resend/webhook alerts—even with zero browsers open.
 

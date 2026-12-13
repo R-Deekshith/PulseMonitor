@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Check, Copy, ExternalLink, Globe, Plus, Trash2, X } from 'lucide-react';
-import type { Monitor, StatusPageConfig } from '../types/statuspulse.ts';
+import type { Monitor, StatusPageConfig } from '../types/pulsemonitor.ts';
 
 interface StatusPagesViewProps {
   pages: StatusPageConfig[];

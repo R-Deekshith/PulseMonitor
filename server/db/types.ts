@@ -239,7 +239,7 @@ export interface MonitorChecksQueryOptions {
   limit?: number;
 }
 
-export interface StatusPulseStore {
+export interface PulseMonitorStore {
   isConfigured(): boolean;
   checkHealth(): Promise<{ configured: boolean; connected: boolean; error?: string }>;
 

@@ -3,8 +3,26 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import test from 'node:test';
 import { createApiApp } from '../server/app.ts';
-import { MemoryStatusPulseStore } from '../server/db/memoryStore.ts';
+import { resolvePublicAppBaseUrl } from '../server/alertDispatcher.ts';
+import { MemoryPulseMonitorStore } from '../server/db/memoryStore.ts';
 
+test('public application URLs come from validated PulseMonitor configuration', () => {
+  const previousAppUrl = process.env['APP_URL'];
+  const previousFrontendUrl = process.env['FRONTEND_URL'];
+  try {
+    process.env['APP_URL'] = 'https://api.pulsemonitor.test/path';
+    process.env['FRONTEND_URL'] = 'https://app.pulsemonitor.test/dashboard';
+    assert.equal(resolvePublicAppBaseUrl(), 'https://app.pulsemonitor.test');
+    assert.equal(resolvePublicAppBaseUrl('https://request.example.test/path'), 'https://app.pulsemonitor.test');
+    delete process.env['FRONTEND_URL'];
+    assert.equal(resolvePublicAppBaseUrl(), 'https://api.pulsemonitor.test');
+    process.env['APP_URL'] = 'javascript:alert(1)';
+    assert.equal(resolvePublicAppBaseUrl('https://request.example.test/path'), 'https://request.example.test');
+  } finally {
+    if (previousAppUrl === undefined) delete process.env['APP_URL']; else process.env['APP_URL'] = previousAppUrl;
+    if (previousFrontendUrl === undefined) delete process.env['FRONTEND_URL']; else process.env['FRONTEND_URL'] = previousFrontendUrl;
+  }
+});
 async function listenAsync(server: http.Server): Promise<number> {
   if (!server.listening) {
     await new Promise<void>((resolve) => server.once('listening', resolve));
@@ -52,7 +70,7 @@ test('End-to-end API, multi-tenant isolation, persistent scheduler, incident lif
   targetServer.listen(0, '127.0.0.1');
   webhookServer.listen(0, '127.0.0.1');
 
-  const sharedStore = new MemoryStatusPulseStore();
+  const sharedStore = new MemoryPulseMonitorStore();
   const schedulerSecret = 'test-cron-secret-value-12345';
 
   // Strict unauthenticated app (uses default requireFirebaseAuth)
@@ -66,7 +84,7 @@ test('End-to-end API, multi-tenant isolation, persistent scheduler, incident lif
       const testUid = String(req.headers['x-test-uid'] || 'user_alpha');
       req.user = {
         uid: testUid,
-        email: `${testUid}@statuspulse.test`,
+        email: `${testUid}@pulsemonitor.test`,
         name: `Test ${testUid}`,
         email_verified: true,
       } as never;
@@ -81,7 +99,7 @@ test('End-to-end API, multi-tenant isolation, persistent scheduler, incident lif
   const ssrfApp = createApiApp({
     store: sharedStore,
     authMiddleware: (req, _res, next) => {
-      req.user = { uid: 'user_alpha', email: 'user_alpha@statuspulse.test', email_verified: true } as never;
+      req.user = { uid: 'user_alpha', email: 'user_alpha@pulsemonitor.test', email_verified: true } as never;
       next();
     },
   });
@@ -393,9 +411,9 @@ test('Public subscriber lifecycle, confirmation expiry, outage/recovery emails, 
   const prevKey = process.env['RESEND_API_KEY'];
   const prevFrom = process.env['EMAIL_FROM'];
   process.env['RESEND_API_KEY'] = 're_test_subscriber_key';
-  process.env['EMAIL_FROM'] = 'PulseMonitor <alerts@statuspulse.test>';
+  process.env['EMAIL_FROM'] = 'PulseMonitor <alerts@pulsemonitor.test>';
 
-  const store = new MemoryStatusPulseStore();
+  const store = new MemoryPulseMonitorStore();
   const mockEmailFetch: typeof fetch = async (_input, init) => {
     const parsed = JSON.parse(String(init?.body || '{}')) as {
       to: string[];
@@ -416,7 +434,7 @@ test('Public subscriber lifecycle, confirmation expiry, outage/recovery emails, 
     store,
     authMiddleware: (req, _res, next) => {
       const uid = String(req.headers['x-test-uid'] || 'owner_one');
-      req.user = { uid, email: `${uid}@statuspulse.test`, name: uid, email_verified: true } as never;
+      req.user = { uid, email: `${uid}@pulsemonitor.test`, name: uid, email_verified: true } as never;
       next();
     },
     allowLoopbackInTest: true,
@@ -674,15 +692,15 @@ test('Subscriber email failure honesty, rate limiting, CORS hardening, JSON 404,
   const prevKey = process.env['RESEND_API_KEY'];
   const prevFrom = process.env['EMAIL_FROM'];
   process.env['RESEND_API_KEY'] = 're_test_key';
-  process.env['EMAIL_FROM'] = 'PulseMonitor <alerts@statuspulse.test>';
+  process.env['EMAIL_FROM'] = 'PulseMonitor <alerts@pulsemonitor.test>';
 
-  const store = new MemoryStatusPulseStore();
+  const store = new MemoryPulseMonitorStore();
   let simulateResendDown = false;
   const app = createApiApp({
     store,
     authMiddleware: (req, _res, next) => {
       const uid = String(req.headers['x-test-uid'] || 'user_one');
-      req.user = { uid, email: `${uid}@statuspulse.test`, name: uid, email_verified: true } as never;
+      req.user = { uid, email: `${uid}@pulsemonitor.test`, name: uid, email_verified: true } as never;
       next();
     },
     allowLoopbackInTest: true,

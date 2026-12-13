@@ -11,8 +11,8 @@ import {
   type AlertDispatchOptions,
 } from './alertDispatcher.ts';
 import { getAppConfig } from './config.ts';
-import { PgStatusPulseStore } from './db/pgRepository.ts';
-import type { HttpMethod, MonitorType, StatusPulseStore } from './db/types.ts';
+import { PgPulseMonitorStore } from './db/pgRepository.ts';
+import type { HttpMethod, MonitorType, PulseMonitorStore } from './db/types.ts';
 import { requireFirebaseAuth, type AuthenticatedRequest } from './firebaseAdmin.ts';
 import { executeHttpCheck, runBoundedBatch, sanitizeCustomHeaders } from './monitorEngine.ts';
 import type { SendEmailOptions } from './notifications.ts';
@@ -98,7 +98,7 @@ export interface CreateApiAppOptions {
   authMiddleware?: (req: AuthenticatedRequest, res: Response, next: NextFunction) => Promise<void> | void;
   allowLoopbackInTest?: boolean;
   schedulerSecretOverride?: string;
-  store?: StatusPulseStore;
+  store?: PulseMonitorStore;
   emailOptions?: SendEmailOptions;
   publicBaseUrl?: string;
 }
@@ -107,7 +107,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   const app = express();
   app.disable('x-powered-by');
   const config = getAppConfig();
-  const store = options.store || new PgStatusPulseStore();
+  const store = options.store || new PgPulseMonitorStore();
   const scheduler = new MonitorScheduler(store);
   const requireAuth = options.authMiddleware || requireFirebaseAuth;
   const dispatchOpts: AlertDispatchOptions = {
@@ -785,7 +785,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
 
       const rawOrigin = (req.body as { originUrl?: unknown } | undefined)?.originUrl;
-      let origin = 'https://statuspulse.app';
+      let origin = resolvePublicAppBaseUrl();
       if (typeof rawOrigin === 'string' && rawOrigin.trim()) {
         try {
           const parsedOrigin = new URL(rawOrigin.trim().slice(0, 200));

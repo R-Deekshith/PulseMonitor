@@ -19,7 +19,7 @@ import type {
   PublishedSubscriberTarget,
   SchedulerRunRecord,
   StatusPageRecord,
-  StatusPulseStore,
+  PulseMonitorStore,
   SubscriberActionResult,
   SubscriberDeliveryRecord,
   SubscriberSubscribeInput,
@@ -127,7 +127,7 @@ function mapAlertChannelRow(row: QueryResultRow): AlertChannelRecord {
   };
 }
 
-export class PgStatusPulseStore implements StatusPulseStore {
+export class PgPulseMonitorStore implements PulseMonitorStore {
   private poolOverride?: Pool;
 
   constructor(poolOverride?: Pool) {

@@ -8,7 +8,7 @@ import type {
   PlanLimits,
   ServerCapabilities,
   UserProfile,
-} from '../types/statuspulse.ts';
+} from '../types/pulsemonitor.ts';
 
 interface SettingsViewProps {
   profile: UserProfile | null;

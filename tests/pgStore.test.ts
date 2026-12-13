@@ -4,7 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { firestoreIdToUuid } from '../scripts/migrate-firestore-to-postgres.ts';
 import { runSqlMigrations } from '../server/db/migrate.ts';
-import { PgStatusPulseStore } from '../server/db/pgRepository.ts';
+import { PgPulseMonitorStore } from '../server/db/pgRepository.ts';
 import { createPoolFromUrl } from '../server/db/pool.ts';
 
 test('001–003 SQL migrations define the required schema and database access controls', async () => {
@@ -62,7 +62,7 @@ test('001–003 SQL migrations define the required schema and database access co
   }
 });
 
-test('PgStatusPulseStore uses parameterized queries and enforces owner_uid and subscriber token hashing', async () => {
+test('PgPulseMonitorStore uses parameterized queries and enforces owner_uid and subscriber token hashing', async () => {
   const recordedQueries: Array<{ text: string; params: unknown[] | undefined }> = [];
 
   const mockPool = {
@@ -115,7 +115,7 @@ test('PgStatusPulseStore uses parameterized queries and enforces owner_uid and s
     }),
   };
 
-  const store = new PgStatusPulseStore(mockPool as never);
+  const store = new PgPulseMonitorStore(mockPool as never);
   const validMonitorUuid = '11111111-1111-4111-8111-111111111111';
 
   await store.listMonitors('uid_tenant_a');
@@ -177,7 +177,7 @@ test('Live PostgreSQL integration test (executes when DATABASE_URL is configured
   const pool = createPoolFromUrl(dbUrl, sslMode);
   try {
     await runSqlMigrations(pool);
-    const store = new PgStatusPulseStore(pool);
+    const store = new PgPulseMonitorStore(pool);
     const health = await store.checkHealth();
     assert.equal(health.connected, true);
 

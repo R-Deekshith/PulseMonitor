@@ -1,6 +1,6 @@
 import { Activity, AlertTriangle, ArrowRight, RefreshCw } from 'lucide-react';
 import { calculateAggregateUptime, formatDuration, formatRelativeTime } from '../lib/metrics.ts';
-import type { Incident, Monitor } from '../types/statuspulse.ts';
+import type { Incident, Monitor } from '../types/pulsemonitor.ts';
 import { StatusText } from './StatusText.tsx';
 
 interface OverviewViewProps {

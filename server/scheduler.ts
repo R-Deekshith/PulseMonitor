@@ -4,8 +4,8 @@ import {
   type AlertDispatchOptions,
 } from './alertDispatcher.ts';
 import { getAppConfig } from './config.ts';
-import { PgStatusPulseStore } from './db/pgRepository.ts';
-import type { SchedulerRunRecord, StatusPulseStore } from './db/types.ts';
+import { PgPulseMonitorStore } from './db/pgRepository.ts';
+import type { SchedulerRunRecord, PulseMonitorStore } from './db/types.ts';
 import { executeHttpCheck, runBoundedBatch } from './monitorEngine.ts';
 
 export type SchedulerRunSummary = SchedulerRunRecord;
@@ -13,10 +13,10 @@ export type SchedulerRunSummary = SchedulerRunRecord;
 export class MonitorScheduler {
   private isRunning = false;
   private lastRunStartedAtMs = 0;
-  private defaultStore: StatusPulseStore;
+  private defaultStore: PulseMonitorStore;
 
-  constructor(store?: StatusPulseStore) {
-    this.defaultStore = store || new PgStatusPulseStore();
+  constructor(store?: PulseMonitorStore) {
+    this.defaultStore = store || new PgPulseMonitorStore();
   }
 
   public async runDueChecks(
@@ -25,7 +25,7 @@ export class MonitorScheduler {
       forceAll?: boolean;
       ownerId?: string;
       allowLoopbackInTest?: boolean;
-      store?: StatusPulseStore;
+      store?: PulseMonitorStore;
       dispatchOptions?: AlertDispatchOptions;
     } = {},
   ): Promise<SchedulerRunSummary> {
