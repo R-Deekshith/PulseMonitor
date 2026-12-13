@@ -1,6 +1,6 @@
 import { defineConfig, devices } from '@playwright/test';
 
-const baseURL = (process.env['PULSEMONITOR_E2E_BASE_URL'] || process.env['APP_URL'] || 'https://statuspulse-backend-zdap.onrender.com');
+const baseURL = (process.env['PULSEMONITOR_E2E_BASE_URL'] || process.env['APP_URL'] || 'https://pulsemonitor-api.onrender.com');
 const storageState = process.env['PULSEMONITOR_E2E_STORAGE_STATE'];
 
 export default defineConfig({
