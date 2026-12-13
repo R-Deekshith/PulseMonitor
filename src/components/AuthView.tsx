@@ -1,13 +1,15 @@
 import { useState } from 'react';
 import { ArrowLeft, Loader2, ShieldCheck } from 'lucide-react';
+import type { User } from 'firebase/auth';
 import { signInWithGoogle } from '../lib/firebase.ts';
 
 interface AuthViewProps {
   initialMode: 'signin' | 'signup';
   onBack: () => void;
+  onAuthenticated: (user: User) => void;
 }
 
-export function AuthView({ initialMode, onBack }: AuthViewProps) {
+export function AuthView({ initialMode, onBack, onAuthenticated }: AuthViewProps) {
   const [mode, setMode] = useState<'signin' | 'signup'>(initialMode);
   const [agreedTerms, setAgreedTerms] = useState(true);
   const [loading, setLoading] = useState(false);
@@ -22,10 +24,19 @@ export function AuthView({ initialMode, onBack }: AuthViewProps) {
 
     setLoading(true);
     try {
-      await signInWithGoogle();
+      const credential = await signInWithGoogle(mode);
+      onAuthenticated(credential.user);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Authentication failed.';
-      if (msg.includes('popup-closed-by-user')) {
+      if (msg === 'ACCOUNT_NOT_FOUND') {
+        setError('No account was found for this Google account. Select Create Account to register.');
+      } else if (msg === 'ACCOUNT_ALREADY_EXISTS') {
+        setError('An account with this Google account already exists. Select Sign In instead.');
+      } else if (msg === 'AUTH_STATUS_UNAVAILABLE') {
+        setError('Firebase could not verify this account status. Please try again.');
+      } else if (msg === 'ACCOUNT_NOT_FOUND_CLEANUP_FAILED') {
+        setError('This Google account is not registered. Firebase could not safely finish sign-in cleanup; please try again or contact support.');
+      } else if (msg.includes('popup-closed-by-user')) {
         setError('Sign-in window was closed before completing authentication.');
       } else if (msg.includes('popup-blocked')) {
         setError('Browser blocked the sign-in popup. Please allow popups for this site and try again.');

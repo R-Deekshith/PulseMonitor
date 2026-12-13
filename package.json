@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test tests/monitorEngine.test.ts tests/api.test.ts tests/pgStore.test.ts",
+    "test": "tsx --test tests/monitorEngine.test.ts tests/api.test.ts tests/pgStore.test.ts tests/authFlow.test.ts",
     "db:migrate": "tsx server/db/migrate.ts",
     "db:migrate-firestore": "tsx scripts/migrate-firestore-to-postgres.ts",
     "test:e2e": "playwright test",

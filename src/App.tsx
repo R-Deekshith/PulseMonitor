@@ -236,6 +236,7 @@ function PulseMonitorApp() {
         .then(([firebaseAuth, firebase]) => {
           if (!active) return;
           unsubscribe = firebaseAuth.onAuthStateChanged(firebase.auth, (user) => {
+            if (firebase.isGoogleAuthFlowPending()) return;
             setFirebaseUser(user);
             setAuthReady(true);
             if (user) setAuthScreenMode('none');
@@ -402,7 +403,13 @@ function PulseMonitorApp() {
 
   if (!firebaseUser) {
     if (authScreenMode !== 'none') {
-      return <AuthView initialMode={authScreenMode} onBack={() => setAuthScreenMode('none')} />;
+      return (
+        <AuthView
+          initialMode={authScreenMode}
+          onBack={() => setAuthScreenMode('none')}
+          onAuthenticated={setFirebaseUser}
+        />
+      );
     }
     return <LandingPage limits={limits} onOpenAuth={(mode) => setAuthScreenMode(mode)} />;
   }
